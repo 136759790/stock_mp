@@ -1,0 +1,20 @@
+{
+  "name": "口袋库管大师",
+  "appid": "__UNI__INVENTORY_MP",
+  "description": "多租户库存管理微信小程序",
+  "versionName": "1.0.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "mp-weixin": {
+    "appid": "wx0237e111fe4b9779",
+    "setting": {
+      "urlCheck": true,
+      "es6": true,
+      "enhance": true,
+      "postcss": true,
+      "minified": true
+    },
+    "usingComponents": true
+  }
+}
+

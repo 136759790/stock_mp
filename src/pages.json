@@ -1,0 +1,120 @@
+{
+  "pages": [
+    {
+      "path": "pages/home/index",
+      "style": {
+        "navigationBarTitleText": "首页",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-dropdown-menu": "/wxcomponents/vant/dropdown-menu/index",
+          "van-dropdown-item": "/wxcomponents/vant/dropdown-item/index",
+          "van-grid": "/wxcomponents/vant/grid/index",
+          "van-grid-item": "/wxcomponents/vant/grid-item/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index",
+          "van-tag": "/wxcomponents/vant/tag/index"
+        }
+      }
+    },
+    {
+      "path": "pages/index/index",
+      "style": {
+        "navigationBarTitleText": "商品",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-button": "/wxcomponents/vant/button/index",
+          "van-search": "/wxcomponents/vant/search/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-tag": "/wxcomponents/vant/tag/index"
+        }
+      }
+    },
+    {
+      "path": "pages/product/create/index",
+      "style": {
+        "navigationBarTitleText": "新增商品",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-button": "/wxcomponents/vant/button/index",
+          "van-cell-group": "/wxcomponents/vant/cell-group/index",
+          "van-dropdown-menu": "/wxcomponents/vant/dropdown-menu/index",
+          "van-dropdown-item": "/wxcomponents/vant/dropdown-item/index",
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-popup": "/wxcomponents/vant/popup/index"
+        }
+      }
+    },
+    {
+      "path": "pages/operations/index",
+      "style": {
+        "navigationBarTitleText": "出入库",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
+      }
+    },
+    {
+      "path": "pages/profile/index",
+      "style": {
+        "navigationBarTitleText": "我的",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
+      }
+    },
+    {
+      "path": "pages/tenant/create/index",
+      "style": {
+        "navigationBarTitleText": "创建租户",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
+      }
+    }
+  ],
+  "tabBar": {
+    "color": "#8a9099",
+    "selectedColor": "#1684fc",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "list": [
+      {
+        "pagePath": "pages/home/index",
+        "iconPath": "static/tabbar/home.png",
+        "selectedIconPath": "static/tabbar/home-active.png",
+        "text": "首页"
+      },
+      {
+        "pagePath": "pages/index/index",
+        "iconPath": "static/tabbar/stock.png",
+        "selectedIconPath": "static/tabbar/stock-active.png",
+        "text": "商品"
+      },
+      {
+        "pagePath": "pages/operations/index",
+        "iconPath": "static/tabbar/operations.png",
+        "selectedIconPath": "static/tabbar/operations-active.png",
+        "text": "出入库"
+      },
+      {
+        "pagePath": "pages/profile/index",
+        "iconPath": "static/tabbar/profile.png",
+        "selectedIconPath": "static/tabbar/profile-active.png",
+        "text": "我的"
+      }
+    ]
+  },
+  "globalStyle": {
+    "navigationBarTextStyle": "black",
+    "navigationBarTitleText": "首页",
+    "navigationBarBackgroundColor": "#ffffff",
+    "backgroundColor": "#f5f6f8"
+  }
+}
