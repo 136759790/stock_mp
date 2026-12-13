@@ -247,6 +247,12 @@ async function handleInventoryAction(action, event, openid) {
       itemFields[field] = value.trim();
     }
 
+    const requiresExpiry =
+      data.requiresExpiry === undefined ? false : data.requiresExpiry;
+    if (typeof requiresExpiry !== "boolean") {
+      return failure(400, "到期日期管理开关格式无效");
+    }
+
     if (data.barcode !== undefined && typeof data.barcode !== "string") {
       return failure(400, "商品条码格式无效");
     }
@@ -306,6 +312,7 @@ async function handleInventoryAction(action, event, openid) {
       groupId,
       groupName,
       ...itemFields,
+      requiresExpiry,
       quantity: 0,
       createdAt: now,
       updatedAt: now,

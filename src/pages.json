@@ -28,8 +28,7 @@
         "usingComponents": {
           "van-button": "/wxcomponents/vant/button/index",
           "van-search": "/wxcomponents/vant/search/index",
-          "van-icon": "/wxcomponents/vant/icon/index",
-          "van-tag": "/wxcomponents/vant/tag/index"
+          "van-icon": "/wxcomponents/vant/icon/index"
         }
       }
     },
@@ -47,7 +46,8 @@
           "van-dropdown-item": "/wxcomponents/vant/dropdown-item/index",
           "van-field": "/wxcomponents/vant/field/index",
           "van-icon": "/wxcomponents/vant/icon/index",
-          "van-popup": "/wxcomponents/vant/popup/index"
+          "van-popup": "/wxcomponents/vant/popup/index",
+          "van-switch": "/wxcomponents/vant/switch/index"
         }
       }
     },

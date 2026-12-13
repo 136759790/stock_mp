@@ -1,5 +1,29 @@
 <template>
   <view class="page">
+    <!-- 固定“全部”，分组横向滚动 -->
+    <view class="group-filter">
+      <view
+        class="group-chip group-chip--all"
+        :class="{ 'group-chip--active': !selectedGroupId }"
+        @click="selectGroup('')"
+      >
+        全部
+      </view>
+      <scroll-view class="group-scroll" scroll-x :show-scrollbar="false">
+        <view class="group-scroll-inner">
+          <view
+            v-for="group in groups"
+            :key="group.groupId"
+            class="group-chip"
+            :class="{ 'group-chip--active': selectedGroupId === group.groupId }"
+            @click="selectGroup(group.groupId)"
+          >
+            {{ group.name }}
+          </view>
+        </view>
+      </scroll-view>
+    </view>
+
     <!-- 顶部搜索栏 + 搜索按钮 + 更多按钮 -->
     <view class="toolbar">
       <view class="search-box">
@@ -32,41 +56,21 @@
     <view v-else-if="filteredItems.length === 0" class="state-box">
       <van-icon name="goods-collect-o" size="30px" color="#9aa2b1" />
       <text class="state-title">
-        {{ appliedKeyword ? '没有匹配的商品' : '还没有商品' }}
+        {{ appliedKeyword ? '没有匹配的商品' : selectedGroupId ? '该分组下暂无商品' : '还没有商品' }}
       </text>
       <text class="state-text">
-        {{ appliedKeyword ? '换个关键词试试' : '点击右下角按钮添加商品' }}
+        {{ appliedKeyword ? '换个关键词试试' : selectedGroupId ? '选择其他分组查看' : '点击右下角按钮添加商品' }}
       </text>
     </view>
 
     <view v-else class="item-list">
       <view v-for="item in filteredItems" :key="item._id" class="item-row">
-        <view class="item-top">
-          <view class="item-badge" :class="{ 'item-badge--low': item.quantity < 5 }">
-            {{ item.name.slice(0, 1) }}
-          </view>
-          <view class="item-info">
-            <text class="item-name">{{ item.name }}</text>
-            <text class="item-meta">{{ item.barcode || '未设置条码' }} · 更新于 {{ formatDate(item.updatedAt) }}</text>
-            <text v-if="item.groupName || item.specification || item.location" class="item-meta">
-              {{ [item.groupName, item.specification, item.location].filter(Boolean).join(' · ') }}
-            </text>
-          </view>
-          <van-tag :type="item.quantity < 5 ? 'warning' : 'success'" plain round>
-            {{ item.quantity < 5 ? '库存偏低' : '库存充足' }} </van-tag>
-        </view>
-
-        <view class="item-bottom">
-          <text class="stock-label">当前库存</text>
-          <view class="quantity-control">
-            <van-button size="mini" round icon="minus" :disabled="item.quantity <= 0 || updatingId === item._id"
-              @click="adjustQuantity(item, -1)" />
-            <text class="quantity" :class="{ 'quantity--low': item.quantity < 5 }">
-              {{ item.quantity }}
-            </text>
-            <van-button size="mini" round type="primary" plain icon="plus" :disabled="updatingId === item._id"
-              @click="adjustQuantity(item, 1)" />
-          </view>
+        <text class="item-name">{{ item.name }}</text>
+        <view class="item-stock">
+          <text class="stock-label">库存</text>
+          <text class="quantity" :class="{ 'quantity--low': item.quantity < 5 }">
+            {{ item.quantity }}
+          </text>
         </view>
       </view>
     </view>
@@ -88,10 +92,8 @@
 import { onShow } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
-import {
-  adjustInventoryItem as adjustInventoryItemRequest,
-  listInventory,
-} from '@/services/inventory'
+import { listInventory } from '@/services/inventory'
+import { listStockProductGroups, type StockProductGroup } from '@/services/stock'
 import type { InventoryItem } from '@/types/inventory'
 
 interface MoreAction {
@@ -101,12 +103,15 @@ interface MoreAction {
 
 const authStore = useAuthStore()
 const items = ref<InventoryItem[]>([])
+const groups = ref<StockProductGroup[]>([])
+const selectedGroupId = ref('')
 const keyword = ref('')
 const appliedKeyword = ref('')
 const loading = ref(false)
-const updatingId = ref('')
 const errorMessage = ref('')
 const showMoreSheet = ref(false)
+let loadedTenantId = ''
+let inventoryRequestId = 0
 
 const moreActions: MoreAction[] = [
   { name: '新增商品', key: 'add' },
@@ -116,9 +121,11 @@ const moreActions: MoreAction[] = [
 
 const filteredItems = computed(() => {
   const search = appliedKeyword.value.trim().toLocaleLowerCase()
-  return search
-    ? items.value.filter((item) => item.name.toLocaleLowerCase().includes(search))
-    : items.value
+  return items.value.filter((item) => {
+    const matchesGroup = !selectedGroupId.value || item.groupId === selectedGroupId.value
+    const matchesSearch = !search || item.name.toLocaleLowerCase().includes(search)
+    return matchesGroup && matchesSearch
+  })
 })
 
 onShow(() => {
@@ -132,15 +139,41 @@ async function loadInventory() {
     return
   }
 
+  if (loadedTenantId && loadedTenantId !== tenantId) {
+    selectedGroupId.value = ''
+    items.value = []
+    groups.value = []
+  }
+  loadedTenantId = tenantId
+  const requestId = ++inventoryRequestId
   loading.value = true
   errorMessage.value = ''
-  try {
-    items.value = await listInventory(tenantId)
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    loading.value = false
+  const [inventoryResult, groupsResult] = await Promise.allSettled([
+    listInventory(tenantId),
+    listStockProductGroups(tenantId),
+  ])
+  if (requestId !== inventoryRequestId) {
+    return
   }
+  const errors: string[] = []
+
+  if (inventoryResult.status === 'fulfilled') {
+    items.value = inventoryResult.value
+  } else {
+    errors.push(getErrorMessage(inventoryResult.reason))
+  }
+
+  if (groupsResult.status === 'fulfilled') {
+    groups.value = groupsResult.value.groups
+  } else {
+    errors.push(getErrorMessage(groupsResult.reason))
+  }
+  errorMessage.value = errors.join('；')
+  loading.value = false
+}
+
+function selectGroup(groupId: string) {
+  selectedGroupId.value = groupId
 }
 
 function handleSearchChange(event: { detail?: string | { value?: string } }) {
@@ -177,36 +210,6 @@ function openCreatePage() {
   uni.navigateTo({ url: '/pages/product/create/index' })
 }
 
-async function adjustQuantity(item: InventoryItem, delta: number) {
-  updatingId.value = item._id
-  errorMessage.value = ''
-  try {
-    const tenantId = authStore.currentTenant?.tenantId
-    if (!tenantId) {
-      throw new Error('请先登录并选择租户')
-    }
-    const updatedItem = await adjustInventoryItemRequest(
-      tenantId,
-      item._id,
-      delta,
-    )
-    items.value = items.value.map((current) =>
-      current._id === updatedItem._id ? updatedItem : current,
-    )
-  } catch (error) {
-    errorMessage.value = getErrorMessage(error)
-  } finally {
-    updatingId.value = ''
-  }
-}
-
-function formatDate(timestamp: number): string {
-  const date = new Date(timestamp)
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${month}-${day}`
-}
-
 function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : '云端请求失败，请检查云函数配置后重试'
 }
@@ -218,6 +221,52 @@ function getErrorMessage(error: unknown): string {
   padding: 20rpx 24rpx 150rpx;
   box-sizing: border-box;
   background: #f5f7fa;
+}
+
+/* 商品分组筛选 */
+.group-filter {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  margin-bottom: 16rpx;
+}
+
+.group-scroll {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.group-scroll-inner {
+  display: inline-flex;
+  align-items: center;
+}
+
+.group-chip {
+  display: inline-flex;
+  min-height: 60rpx;
+  align-items: center;
+  justify-content: center;
+  margin-right: 12rpx;
+  padding: 0 24rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 999rpx;
+  background: #ffffff;
+  color: #4b5563;
+  font-size: 23rpx;
+  white-space: nowrap;
+}
+
+.group-chip--all {
+  flex-shrink: 0;
+  margin-right: 0;
+}
+
+.group-chip--active {
+  border-color: #1684fc;
+  background: #edf5ff;
+  color: #1684fc;
+  font-weight: 600;
 }
 
 /* 顶部搜索栏 + 搜索按钮 + 更多按钮 */
@@ -265,43 +314,17 @@ function getErrorMessage(error: unknown): string {
 }
 
 .item-row {
-  padding: 24rpx 4rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24rpx;
+  padding: 26rpx 4rpx;
   border-bottom: 1rpx solid #e8ecf2;
 }
 
-.item-top {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-}
-
-.item-badge {
-  width: 72rpx;
-  height: 72rpx;
-  border-radius: 16rpx;
-  background: #edf5ff;
-  color: #1684fc;
-  font-size: 30rpx;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.item-badge--low {
-  background: #fff4e6;
-  color: #e67e22;
-}
-
-.item-info {
+.item-name {
   flex: 1;
   min-width: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.item-name {
   overflow: hidden;
   font-size: 28rpx;
   font-weight: 600;
@@ -310,29 +333,16 @@ function getErrorMessage(error: unknown): string {
   white-space: nowrap;
 }
 
-.item-meta {
-  margin-top: 6rpx;
-  color: #8a92a0;
-  font-size: 22rpx;
-}
-
-.item-bottom {
-  margin-top: 16rpx;
-  padding-left: 88rpx;
+.item-stock {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 12rpx;
+  flex-shrink: 0;
 }
 
 .stock-label {
   color: #6b7280;
   font-size: 23rpx;
-}
-
-.quantity-control {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
 }
 
 .quantity {

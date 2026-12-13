@@ -1,19 +1,5 @@
 <template>
   <view class="page">
-    <!-- 顶部说明卡片 -->
-    <view class="intro-card">
-      <view class="intro-top">
-        <view class="intro-icon">
-          <van-icon name="add-o" size="22px" color="#1684fc" />
-        </view>
-        <view class="intro-copy">
-          <text class="eyebrow">NEW PRODUCT</text>
-          <text class="page-title">新增商品</text>
-        </view>
-      </view>
-      <text class="page-description">填写商品资料，条码留空时将自动生成。</text>
-    </view>
-
     <!-- 基础信息 -->
     <view class="section-heading">
       <view class="section-title-group">
@@ -70,6 +56,22 @@
       </van-cell-group>
     </view>
 
+    <!-- 到期管理 -->
+    <view class="section-heading">
+      <view class="section-title-group">
+        <view class="section-bar" />
+        <text class="section-title">到期管理</text>
+      </view>
+    </view>
+
+    <view class="card-block expiry-setting">
+      <view class="expiry-copy">
+        <text class="expiry-title">管理到期日期</text>
+        <text class="expiry-description">开启后，入库时必须为每个批次填写到期日期</text>
+      </view>
+      <van-switch :checked="form.requiresExpiry" size="24px" @change="handleExpiryToggle" />
+    </view>
+
     <!-- 错误提示 -->
     <view v-if="formError" class="error-banner">
       <view class="error-left">
@@ -124,6 +126,7 @@
         </view>
       </view>
     </van-popup>
+
   </view>
 </template>
 
@@ -145,7 +148,10 @@ interface ProductForm extends InventoryItemInput {
   specification: string
   location: string
   notes: string
+  requiresExpiry: boolean
 }
+
+type ProductTextField = 'name' | 'barcode' | 'specification' | 'location' | 'notes'
 
 interface GroupOption {
   text: string
@@ -162,6 +168,7 @@ const form = reactive<ProductForm>({
   specification: '',
   location: '',
   notes: '',
+  requiresExpiry: false,
 })
 const groups = ref<StockProductGroup[]>([])
 const selectedGroupId = ref('')
@@ -207,7 +214,7 @@ async function loadGroups() {
 }
 
 function updateField(
-  field: keyof ProductForm,
+  field: ProductTextField,
   event: { detail?: string | { value?: string } },
 ) {
   const value = typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
@@ -274,6 +281,13 @@ function scanBarcode() {
   })
 }
 
+function handleExpiryToggle(event: { detail?: unknown }) {
+  const value = event.detail
+  if (typeof value === 'boolean') {
+    form.requiresExpiry = value
+  }
+}
+
 async function submit() {
   const name = form.name.trim()
   if (!name || name.length > 40) {
@@ -298,6 +312,7 @@ async function submit() {
       specification: form.specification.trim(),
       location: form.location.trim(),
       notes: form.notes.trim(),
+      requiresExpiry: form.requiresExpiry,
     })
     uni.showToast({ title: '商品已保存', icon: 'success' })
     uni.navigateBack()
@@ -319,60 +334,6 @@ function getErrorMessage(error: unknown): string {
   padding: 24rpx 28rpx 170rpx;
   box-sizing: border-box;
   background: linear-gradient(180deg, #eef5ff 0%, #f5f7fa 260rpx, #f5f7fa 100%);
-}
-
-/* 顶部说明卡片 */
-.intro-card {
-  padding: 24rpx;
-  border-radius: 20rpx;
-  background: rgba(255, 255, 255, 0.94);
-  box-shadow: 0 8rpx 24rpx rgba(22, 132, 252, 0.06);
-  border: 1rpx solid rgba(22, 132, 252, 0.08);
-}
-
-.intro-top {
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-}
-
-.intro-icon {
-  width: 76rpx;
-  height: 76rpx;
-  border-radius: 20rpx;
-  background: linear-gradient(135deg, #e8f2ff 0%, #dbeafe 100%);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.intro-copy {
-  display: flex;
-  flex-direction: column;
-}
-
-.eyebrow {
-  color: #1684fc;
-  font-size: 19rpx;
-  font-weight: 700;
-  letter-spacing: 2.5rpx;
-}
-
-.page-title {
-  margin-top: 4rpx;
-  color: #111827;
-  font-size: 34rpx;
-  font-weight: 700;
-  line-height: 1.2;
-}
-
-.page-description {
-  display: block;
-  margin-top: 14rpx;
-  color: #6b7280;
-  font-size: 23rpx;
-  line-height: 1.45;
 }
 
 /* 分区标题 */
@@ -400,6 +361,33 @@ function getErrorMessage(error: unknown): string {
   font-size: 29rpx;
   font-weight: 700;
   color: #1a2233;
+}
+
+.expiry-setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24rpx;
+  padding: 24rpx;
+}
+
+.expiry-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.expiry-title {
+  color: #20252b;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.expiry-description {
+  margin-top: 8rpx;
+  color: #8a9099;
+  font-size: 21rpx;
+  line-height: 1.5;
 }
 
 .section-hint {

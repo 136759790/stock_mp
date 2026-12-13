@@ -8,6 +8,7 @@ export interface InventoryItem {
   specification?: string
   location?: string
   notes?: string
+  requiresExpiry?: boolean
   quantity: number
   createdBy: string
   createdAt: number
@@ -21,5 +22,6 @@ export interface InventoryItemInput {
   specification: string
   location: string
   notes: string
+  requiresExpiry: boolean
 }
 
