@@ -13,6 +13,13 @@ interface SharedCloudInstance {
     name: string
     data: TData
   }): Promise<CloudFunctionResponse<TResult>>
+  uploadFile(options: {
+    cloudPath: string
+    filePath: string
+  }): Promise<{ fileID: string }>
+  getTempFileURL(options: {
+    fileList: string[]
+  }): Promise<{ fileList: Array<{ fileID: string; tempFileURL: string }> }>
 }
 
 interface WechatCloudApi {
@@ -41,7 +48,7 @@ export class CloudService {
   }
 
   async initCloud(): Promise<void> {
-    await this.getSharedCloud()
+    await this.withTimeout(this.getSharedCloud(), 10000, 'CloudBase 初始化超时')
   }
 
   async callFunction<TResult, TData extends Record<string, unknown> = Record<string, unknown>>(
@@ -53,8 +60,65 @@ export class CloudService {
     }
 
     const cloud = await this.getSharedCloud()
-    const response = await cloud.callFunction<TData, TResult>({ name, data })
+    const response = await this.withTimeout(
+      cloud.callFunction<TData, TResult>({ name, data }),
+      15000,
+      `云函数 ${name} 请求超时`,
+    )
     return response.result
+  }
+
+  async uploadFile(cloudPath: string, filePath: string): Promise<string> {
+    if (!cloudPath.trim() || !filePath.trim()) {
+      throw new Error('头像云存储参数无效')
+    }
+
+    const cloud = await this.getSharedCloud()
+    if (typeof cloud.uploadFile !== 'function') {
+      throw new Error('当前微信运行环境不支持云存储上传')
+    }
+    const response = await this.withTimeout(
+      cloud.uploadFile({ cloudPath, filePath }),
+      30000,
+      '头像上传超时',
+    )
+    if (!response.fileID) {
+      throw new Error('头像上传后未返回文件 ID')
+    }
+    return response.fileID
+  }
+
+  async getTempFileURL(fileID: string): Promise<string> {
+    if (!fileID.startsWith('cloud://')) {
+      return fileID
+    }
+    const cloud = await this.getSharedCloud()
+    if (typeof cloud.getTempFileURL !== 'function') {
+      throw new Error('当前微信运行环境不支持云存储头像读取')
+    }
+    const response = await this.withTimeout(
+      cloud.getTempFileURL({ fileList: [fileID] }),
+      15000,
+      '头像读取超时',
+    )
+    return response.fileList[0]?.tempFileURL || ''
+  }
+
+  private withTimeout<T>(
+    promise: Promise<T>,
+    timeoutMs: number,
+    timeoutMessage: string,
+  ): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(timeoutMessage)), timeoutMs)
+    })
+
+    return Promise.race([promise, timeout]).finally(() => {
+      if (timer !== undefined) {
+        clearTimeout(timer)
+      }
+    })
   }
 
   private async getSharedCloud(): Promise<SharedCloudInstance> {

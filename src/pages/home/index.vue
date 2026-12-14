@@ -1,19 +1,5 @@
 <template>
   <view class="page">
-    <!-- 顶部租户切换栏 -->
-    <view v-if="authStore.currentTenant" class="top-bar">
-      <view class="tenant-badge">
-        <van-icon name="shop-o" size="18px" color="#1684fc" />
-        <text class="tenant-hint">当前仓库/租户</text>
-      </view>
-      <view class="dropdown-wrap">
-        <van-dropdown-menu active-color="#1684fc" :overlay="true">
-          <van-dropdown-item :value="authStore.currentTenant.tenantId" :options="tenantOptions"
-            @change="handleTenantChange" />
-        </van-dropdown-menu>
-      </view>
-    </view>
-
     <!-- 登录状态提示 -->
     <view v-if="authLoading && !authStore.currentTenant" class="status-card">
       <van-loading type="spinner" color="#1684fc" size="22px" />
@@ -95,7 +81,7 @@
         <view class="retry-btn" @click="loadSummary">重试</view>
       </view>
 
-      <!-- 快捷操作：三个并列卡片（入库 / 出库 / 扫码） -->
+      <!-- 快捷操作：两列操作网格，扫码独占一行 -->
       <view class="section-heading">
         <view class="section-title-group">
           <view class="section-bar" />
@@ -105,29 +91,37 @@
       </view>
 
       <view class="action-list">
-        <view class="action-card" hover-class="action-card--hover" @click="handleStockIn">
-          <view class="action-icon in">
-            <van-icon name="down" size="22px" color="#0d9488" />
-          </view>
-          <view class="action-copy">
+        <view class="action-grid">
+          <view class="action-card" hover-class="action-card--hover" @click="handleStockIn">
+            <view class="action-icon in">
+              <van-icon name="down" size="22px" color="#0d9488" />
+            </view>
             <text class="action-title">入库</text>
-            <text class="action-description">采购到货或退货入仓登记</text>
           </view>
-          <van-icon name="arrow" size="16px" color="#9aa2b1" />
-        </view>
 
-        <view class="action-card" hover-class="action-card--hover" @click="handleStockOut">
-          <view class="action-icon out">
-            <van-icon name="arrow-up" size="22px" color="#1684fc" />
-          </view>
-          <view class="action-copy">
+          <view class="action-card" hover-class="action-card--hover" @click="handleStockOut">
+            <view class="action-icon out">
+              <van-icon name="arrow-up" size="22px" color="#1684fc" />
+            </view>
             <text class="action-title">出库</text>
-            <text class="action-description">销售发货或领用出仓登记</text>
           </view>
-          <van-icon name="arrow" size="16px" color="#9aa2b1" />
+
+          <view class="action-card" hover-class="action-card--hover" @click="handleCheck">
+            <view class="action-icon check">
+              <van-icon name="todo-list-o" size="22px" color="#e67e22" />
+            </view>
+            <text class="action-title">盘点</text>
+          </view>
+
+          <view class="action-card" hover-class="action-card--hover" @click="handleTransfer">
+            <view class="action-icon transfer">
+              <van-icon name="exchange" size="22px" color="#6366f1" />
+            </view>
+            <text class="action-title">调拨</text>
+          </view>
         </view>
 
-        <view class="action-card" hover-class="action-card--hover" @click="handleScan">
+        <view class="action-card action-card--scan" hover-class="action-card--hover" @click="handleScan">
           <view class="action-icon scan">
             <van-icon name="scan" size="22px" color="#6366f1" />
           </view>
@@ -201,13 +195,6 @@ const totalQuantity = computed(() =>
 const lowStockCount = computed(
   () => items.value.filter((item) => item.quantity < 5).length,
 )
-const tenantOptions = computed(() =>
-  authStore.tenants.map((tenant) => ({
-    text: tenant.tenantName,
-    value: tenant.tenantId,
-  })),
-)
-
 let summaryRequestId = 0
 
 onShow(() => {
@@ -263,17 +250,6 @@ async function loadSummary() {
   }
 }
 
-function handleTenantChange(event: { detail: string }) {
-  const tenantId = event.detail
-  if (tenantId === authStore.currentTenant?.tenantId) {
-    return
-  }
-
-  authStore.switchTenant(tenantId)
-  items.value = []
-  void loadSummary()
-}
-
 function openInventory() {
   uni.switchTab({ url: '/pages/index/index' })
 }
@@ -284,6 +260,14 @@ function handleStockIn() {
 
 function handleStockOut() {
   uni.switchTab({ url: '/pages/operations/index' })
+}
+
+function handleCheck() {
+  uni.showToast({ title: '盘点功能正在接入', icon: 'none' })
+}
+
+function handleTransfer() {
+  uni.showToast({ title: '调拨功能正在接入', icon: 'none' })
 }
 
 function handleScan() {
@@ -309,48 +293,6 @@ function handleTodoClick() {
   padding: 24rpx 28rpx 48rpx;
   box-sizing: border-box;
   background: linear-gradient(180deg, #eef5ff 0%, #f5f7fa 280rpx, #f5f7fa 100%);
-}
-
-/* 顶部租户切换栏 */
-.top-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6rpx 12rpx 6rpx 22rpx;
-  border-radius: 20rpx;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 6rpx 20rpx rgba(22, 132, 252, 0.06);
-  border: 1rpx solid rgba(22, 132, 252, 0.08);
-}
-
-.tenant-badge {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-  flex-shrink: 0;
-}
-
-.tenant-hint {
-  font-size: 24rpx;
-  color: #5a6475;
-  font-weight: 500;
-}
-
-.dropdown-wrap {
-  flex: 1;
-  max-width: 380rpx;
-}
-
-.dropdown-wrap :deep(.van-dropdown-menu) {
-  height: 76rpx;
-  background-color: transparent;
-  box-shadow: none;
-}
-
-.dropdown-wrap :deep(.van-dropdown-menu__title) {
-  font-size: 26rpx;
-  font-weight: 600;
-  color: #1f2937;
 }
 
 /* 区块标题 */
@@ -469,16 +411,24 @@ function handleTodoClick() {
   color: #9ca3af;
 }
 
-/* 快捷操作：三个并列卡片（入库 / 出库 / 扫码） */
+/* 快捷操作：两列网格，扫码独占一行 */
 .action-list {
   display: flex;
   flex-direction: column;
   gap: 16rpx;
 }
 
+.action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16rpx;
+}
+
 .action-card {
   display: flex;
   align-items: center;
+  gap: 16rpx;
+  min-width: 0;
   padding: 22rpx 24rpx;
   border-radius: 20rpx;
   background: #ffffff;
@@ -510,6 +460,19 @@ function handleTodoClick() {
 
 .action-icon.scan {
   background: #eef2ff;
+}
+
+.action-icon.check {
+  background: #fff4e6;
+}
+
+.action-icon.transfer {
+  background: #f0efff;
+}
+
+.action-card--scan {
+  width: 100%;
+  box-sizing: border-box;
 }
 
 .action-copy {
@@ -650,7 +613,7 @@ function handleTodoClick() {
 
 .retry-btn {
   padding: 8rpx 20rpx;
-  border-radius: 999rpx;
+  border-radius: 12rpx;
   background: #dc2626;
   color: #ffffff;
   font-size: 22rpx;

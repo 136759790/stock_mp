@@ -16,7 +16,7 @@
         <van-field label="商品条码" :border="false" :value="form.barcode" maxlength="64" placeholder="可扫码，留空自动生成"
           @change="updateField('barcode', $event)">
           <template #button>
-            <van-button size="small" plain round type="primary" icon="scan" @click="scanBarcode">
+            <van-button size="small" plain type="primary" icon="scan" @click="scanBarcode">
               扫码
             </van-button>
           </template>
@@ -90,7 +90,7 @@
 
     <!-- 底部保存栏 -->
     <view class="submit-bar">
-      <van-button block round type="primary" icon="passed" :loading="saving" @click="submit">
+      <van-button block type="primary" icon="passed" :loading="saving" @click="submit">
         保存商品
       </van-button>
     </view>
@@ -119,8 +119,8 @@
         </view>
 
         <view class="popup-actions">
-          <van-button block round @click="showGroupPopup = false">取消</van-button>
-          <van-button block round type="primary" :loading="creatingGroup" @click="createGroup">
+          <van-button block @click="showGroupPopup = false">取消</van-button>
+          <van-button block type="primary" :loading="creatingGroup" @click="createGroup">
             保存分组
           </van-button>
         </view>
@@ -471,7 +471,7 @@ function getErrorMessage(error: unknown): string {
 
 .retry-btn {
   padding: 8rpx 20rpx;
-  border-radius: 999rpx;
+  border-radius: 12rpx;
   background: #dc2626;
   color: #ffffff;
   font-size: 22rpx;
@@ -515,7 +515,7 @@ function getErrorMessage(error: unknown): string {
 .close-btn {
   width: 56rpx;
   height: 56rpx;
-  border-radius: 999rpx;
+  border-radius: 12rpx;
   background: #f3f4f6;
   display: flex;
   align-items: center;
@@ -556,5 +556,12 @@ function getErrorMessage(error: unknown): string {
 
 .popup-actions :deep(.van-button) {
   flex: 1;
+  border-radius: 12rpx;
+}
+
+.submit-bar :deep(.van-button),
+.popup-actions :deep(.van-button),
+.card-block :deep(.van-button) {
+  border-radius: 12rpx;
 }
 </style>

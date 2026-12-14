@@ -1,5 +1,19 @@
 <template>
   <view class="page">
+    <!-- 顶部搜索栏 + 扫码按钮 + 更多按钮 -->
+    <view class="toolbar">
+      <view class="search-box">
+        <van-search :value="keyword" placeholder="搜索商品名称" shape="square" background="transparent"
+          @change="handleSearchChange" @search="triggerSearch" @clear="handleClearSearch" />
+      </view>
+      <view class="scan-btn" hover-class="scan-btn--hover" @click="scanBarcode">
+        <van-icon name="scan" size="20px" color="#374151" />
+      </view>
+      <view class="more-btn" hover-class="more-btn--hover" @click="showMoreSheet = true">
+        <van-icon name="ellipsis" size="20px" color="#374151" />
+      </view>
+    </view>
+
     <!-- 固定“全部”，分组横向滚动 -->
     <view class="group-filter">
       <view
@@ -22,20 +36,6 @@
           </view>
         </view>
       </scroll-view>
-    </view>
-
-    <!-- 顶部搜索栏 + 搜索按钮 + 更多按钮 -->
-    <view class="toolbar">
-      <view class="search-box">
-        <van-search :value="keyword" placeholder="搜索商品名称" shape="round" background="transparent"
-          @change="handleSearchChange" @search="triggerSearch" @clear="handleClearSearch" />
-      </view>
-      <van-button type="primary" size="small" round @click="triggerSearch">
-        搜索
-      </van-button>
-      <view class="more-btn" hover-class="more-btn--hover" @click="showMoreSheet = true">
-        <van-icon name="ellipsis" size="20px" color="#374151" />
-      </view>
     </view>
 
     <!-- 错误提示条 -->
@@ -123,7 +123,10 @@ const filteredItems = computed(() => {
   const search = appliedKeyword.value.trim().toLocaleLowerCase()
   return items.value.filter((item) => {
     const matchesGroup = !selectedGroupId.value || item.groupId === selectedGroupId.value
-    const matchesSearch = !search || item.name.toLocaleLowerCase().includes(search)
+    const matchesSearch =
+      !search ||
+      item.name.toLocaleLowerCase().includes(search) ||
+      (item.barcode?.toLocaleLowerCase().includes(search) ?? false)
     return matchesGroup && matchesSearch
   })
 })
@@ -194,6 +197,22 @@ function handleClearSearch() {
   appliedKeyword.value = ''
 }
 
+function scanBarcode() {
+  uni.scanCode({
+    onlyFromCamera: false,
+    scanType: ['barCode', 'qrCode'],
+    success(result) {
+      keyword.value = result.result.trim()
+      appliedKeyword.value = keyword.value
+    },
+    fail(result) {
+      if (!result.errMsg?.includes('cancel')) {
+        uni.showToast({ title: '扫码失败，请重试', icon: 'none' })
+      }
+    },
+  })
+}
+
 function handleMoreSelect(event: { detail?: MoreAction }) {
   const key = event.detail?.key
   showMoreSheet.value = false
@@ -228,7 +247,7 @@ function getErrorMessage(error: unknown): string {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin-bottom: 16rpx;
+  margin: 16rpx 0;
 }
 
 .group-scroll {
@@ -250,7 +269,7 @@ function getErrorMessage(error: unknown): string {
   margin-right: 12rpx;
   padding: 0 24rpx;
   border: 1rpx solid #e5e7eb;
-  border-radius: 999rpx;
+  border-radius: 12rpx;
   background: #ffffff;
   color: #4b5563;
   font-size: 23rpx;
@@ -281,20 +300,25 @@ function getErrorMessage(error: unknown): string {
 .search-box {
   flex: 1;
   min-width: 0;
-  border-radius: 999rpx;
+  border-radius: 12rpx;
   background: #ffffff;
   border: 1rpx solid #e5e7eb;
   overflow: hidden;
+}
+
+.toolbar :deep(.van-button) {
+  border-radius: 12rpx;
 }
 
 .search-box :deep(.van-search) {
   padding: 6rpx 10rpx;
 }
 
+.scan-btn,
 .more-btn {
   width: 66rpx;
   height: 66rpx;
-  border-radius: 999rpx;
+  border-radius: 12rpx;
   background: #ffffff;
   border: 1rpx solid #e5e7eb;
   display: flex;
@@ -303,6 +327,7 @@ function getErrorMessage(error: unknown): string {
   flex-shrink: 0;
 }
 
+.scan-btn--hover,
 .more-btn--hover {
   background: #f3f4f6;
 }
@@ -365,7 +390,7 @@ function getErrorMessage(error: unknown): string {
   z-index: 15;
   width: 104rpx;
   height: 104rpx;
-  border-radius: 999rpx;
+  border-radius: 20rpx;
   background: linear-gradient(135deg, #1684fc 0%, #3b9eff 100%);
   box-shadow: 0 12rpx 28rpx rgba(22, 132, 252, 0.36);
   display: flex;
@@ -429,7 +454,7 @@ function getErrorMessage(error: unknown): string {
 
 .retry-btn {
   padding: 8rpx 18rpx;
-  border-radius: 999rpx;
+  border-radius: 12rpx;
   background: #dc2626;
   color: #ffffff;
   font-size: 22rpx;

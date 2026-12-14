@@ -6,12 +6,34 @@ export interface StockUser {
   openid: string
   firstLoginAt: number
   lastLoginAt: number
+  profileName?: string
+  profileAvatarFileId?: string
+  profilePhone?: string
 }
 
 export interface StockTenant {
   tenantId: string
   tenantName: string
   role: string
+  tenantAvatarFileId?: string
+}
+
+export interface StockTenantMember {
+  memberId: string
+  userId: string
+  openid: string
+  name: string
+  avatarFileId: string
+  phone: string
+  role: string
+  joinedAt: number
+  isSelf: boolean
+}
+
+export interface StockTenantRole {
+  value: string
+  label: string
+  fixed: boolean
 }
 
 export interface StockProductGroup {
@@ -58,10 +80,88 @@ export function loginStockUser(): Promise<StockLoginData> {
   return callStock<StockLoginData>('login')
 }
 
+export function syncStockProfile(
+  profileName: string,
+  profileAvatarFileId?: string,
+  profilePhone?: string,
+): Promise<StockLoginData> {
+  return callStock<StockLoginData>('syncProfile', {
+    profileName,
+    ...(profileAvatarFileId ? { profileAvatarFileId } : {}),
+    ...(profilePhone !== undefined ? { profilePhone } : {}),
+  })
+}
+
 export function createStockTenant(
   name: string,
 ): Promise<{ tenant: StockTenant }> {
   return callStock<{ tenant: StockTenant }>('createTenant', { name })
+}
+
+export function updateStockTenant(
+  tenantId: string,
+  name: string,
+  tenantAvatarFileId?: string,
+): Promise<{ tenant: StockTenant }> {
+  return callStock<{ tenant: StockTenant }>(
+    'updateTenant',
+    { name, ...(tenantAvatarFileId ? { tenantAvatarFileId } : {}) },
+    tenantId,
+  )
+}
+
+export function listStockTenantMembers(
+  tenantId: string,
+): Promise<{ members: StockTenantMember[] }> {
+  return callStock('listTenantMembers', {}, tenantId)
+}
+
+export function updateStockTenantMemberRole(
+  tenantId: string,
+  memberUserId: string,
+  role: string,
+): Promise<{ member: StockTenantMember }> {
+  return callStock(
+    'updateTenantMemberRole',
+    { memberUserId, role },
+    tenantId,
+  )
+}
+
+export function removeStockTenantMember(
+  tenantId: string,
+  memberUserId: string,
+): Promise<{ memberUserId: string }> {
+  return callStock(
+    'removeTenantMember',
+    { memberUserId },
+    tenantId,
+  )
+}
+
+export function getStockTenantRoles(
+  tenantId: string,
+): Promise<{ roles: StockTenantRole[] }> {
+  return callStock('getTenantRoles', {}, tenantId)
+}
+
+export function saveStockTenantRoles(
+  tenantId: string,
+  roles: StockTenantRole[],
+): Promise<{ roles: StockTenantRole[] }> {
+  return callStock('saveTenantRoles', { roles }, tenantId)
+}
+
+export function createStockTenantInvite(
+  tenantId: string,
+): Promise<{ code: string; expiresAt: number }> {
+  return callStock('createTenantInvite', {}, tenantId)
+}
+
+export function joinStockTenantByInvite(
+  code: string,
+): Promise<{ tenant: StockTenant }> {
+  return callStock('joinTenantByInvite', { code })
 }
 
 export function listStockInventory(

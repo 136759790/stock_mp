@@ -8,8 +8,9 @@
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8",
         "usingComponents": {
-          "van-dropdown-menu": "/wxcomponents/vant/dropdown-menu/index",
-          "van-dropdown-item": "/wxcomponents/vant/dropdown-item/index",
+          "van-button": "/wxcomponents/vant/button/index",
+          "van-cell": "/wxcomponents/vant/cell/index",
+          "van-cell-group": "/wxcomponents/vant/cell-group/index",
           "van-grid": "/wxcomponents/vant/grid/index",
           "van-grid-item": "/wxcomponents/vant/grid-item/index",
           "van-icon": "/wxcomponents/vant/icon/index",
@@ -26,6 +27,7 @@
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8",
         "usingComponents": {
+          "van-action-sheet": "/wxcomponents/vant/action-sheet/index",
           "van-button": "/wxcomponents/vant/button/index",
           "van-search": "/wxcomponents/vant/search/index",
           "van-icon": "/wxcomponents/vant/icon/index"
@@ -66,16 +68,119 @@
         "navigationBarTitleText": "我的",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
-        "backgroundColor": "#f5f6f8"
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
+      "path": "pages/profile/detail/index",
+      "style": {
+        "navigationBarTitleText": "个人信息",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-button": "/wxcomponents/vant/button/index",
+          "van-cell": "/wxcomponents/vant/cell/index",
+          "van-cell-group": "/wxcomponents/vant/cell-group/index",
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
+      "path": "pages/tenant/select/index",
+      "style": {
+        "navigationBarTitleText": "选择空间",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f7fa",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-search": "/wxcomponents/vant/search/index",
+          "van-button": "/wxcomponents/vant/button/index"
+        }
       }
     },
     {
       "path": "pages/tenant/create/index",
       "style": {
-        "navigationBarTitleText": "创建租户",
+        "navigationBarTitleText": "创建空间",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
-        "backgroundColor": "#f5f6f8"
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-button": "/wxcomponents/vant/button/index",
+          "van-cell-group": "/wxcomponents/vant/cell-group/index",
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
+      "path": "pages/tenant/detail/index",
+      "style": {
+        "navigationBarTitleText": "空间详情",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-cell": "/wxcomponents/vant/cell/index",
+          "van-cell-group": "/wxcomponents/vant/cell-group/index",
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-button": "/wxcomponents/vant/button/index"
+        }
+      }
+    },
+    {
+      "path": "pages/tenant/staff/index",
+      "style": {
+        "navigationBarTitleText": "员工设置",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
+      }
+    },
+    {
+      "path": "pages/tenant/staff/detail/index",
+      "style": {
+        "navigationBarTitleText": "员工详情",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
+      "path": "pages/tenant/staff/invite/index",
+      "style": {
+        "navigationBarTitleText": "邀请员工",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
+      "path": "pages/tenant/roles/index",
+      "style": {
+        "navigationBarTitleText": "角色设置",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
       }
     }
   ],
