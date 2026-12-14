@@ -3,36 +3,29 @@
     <!-- 顶部搜索栏 + 扫码按钮 + 更多按钮 -->
     <view class="toolbar">
       <view class="search-box">
-        <van-search :value="keyword" placeholder="搜索商品名称" shape="square" background="transparent"
+        <van-search :value="keyword" placeholder="搜索名称、编码或条码" shape="round" background="transparent"
           @change="handleSearchChange" @search="triggerSearch" @clear="handleClearSearch" />
       </view>
-      <view class="scan-btn" hover-class="scan-btn--hover" @click="scanBarcode">
-        <van-icon name="scan" size="20px" color="#374151" />
+      <view class="tool-btn" hover-class="tool-btn--hover" @click="scanBarcode">
+        <van-icon name="scan" size="19px" color="#1f2937" />
       </view>
-      <view class="more-btn" hover-class="more-btn--hover" @click="showMoreSheet = true">
-        <van-icon name="ellipsis" size="20px" color="#374151" />
+      <view class="tool-btn" hover-class="tool-btn--hover" @click="showMoreSheet = true">
+        <text class="more-dots">•••</text>
       </view>
     </view>
 
     <!-- 固定“全部”，分组横向滚动 -->
     <view class="group-filter">
-      <view
-        class="group-chip group-chip--all"
-        :class="{ 'group-chip--active': !selectedGroupId }"
-        @click="selectGroup('')"
-      >
-        全部
+      <view class="group-chip group-chip--all" :class="{ 'group-chip--active': !selectedGroupId }"
+        hover-class="group-chip--hover" @click="selectGroup('')">
+        <text>全部</text>
       </view>
       <scroll-view class="group-scroll" scroll-x :show-scrollbar="false">
         <view class="group-scroll-inner">
-          <view
-            v-for="group in groups"
-            :key="group.groupId"
-            class="group-chip"
-            :class="{ 'group-chip--active': selectedGroupId === group.groupId }"
-            @click="selectGroup(group.groupId)"
-          >
-            {{ group.name }}
+          <view v-for="group in groups" :key="group.groupId" class="group-chip"
+            :class="{ 'group-chip--active': selectedGroupId === group.groupId }" hover-class="group-chip--hover"
+            @click="selectGroup(group.groupId)">
+            <text>{{ group.name }}</text>
           </view>
         </view>
       </scroll-view>
@@ -41,50 +34,71 @@
     <!-- 错误提示条 -->
     <view v-if="errorMessage" class="error-banner">
       <view class="error-left">
-        <van-icon name="warning-o" size="18px" color="#d93025" />
+        <text class="error-dot">!</text>
         <text class="error-text">{{ errorMessage }}</text>
       </view>
-      <view class="retry-btn" @click="loadInventory">重试</view>
+      <view class="retry-btn" hover-class="retry-btn--hover" @click="loadInventory">
+        <text>重试</text>
+      </view>
     </view>
 
     <!-- 加载 / 空状态 / 通栏商品列表 -->
     <view v-if="loading && items.length === 0" class="state-box">
-      <van-loading type="spinner" color="#1684fc" size="24px" />
+      <van-loading type="spinner" color="#1f2937" size="22px" />
       <text class="state-text">正在加载商品...</text>
     </view>
 
     <view v-else-if="filteredItems.length === 0" class="state-box">
-      <van-icon name="goods-collect-o" size="30px" color="#9aa2b1" />
+      <text class="empty-mark">∅</text>
       <text class="state-title">
-        {{ appliedKeyword ? '没有匹配的商品' : selectedGroupId ? '该分组下暂无商品' : '还没有商品' }}
+        {{
+          appliedKeyword
+            ? '没有匹配的商品'
+            : selectedGroupId
+              ? '该分组下暂无商品'
+              : '还没有商品'
+        }}
       </text>
       <text class="state-text">
-        {{ appliedKeyword ? '换个关键词试试' : selectedGroupId ? '选择其他分组查看' : '点击右下角按钮添加商品' }}
+        {{
+          appliedKeyword
+            ? '换个关键词试试'
+            : selectedGroupId
+              ? '选择其他分组查看'
+              : '点击右下角按钮添加商品'
+        }}
       </text>
     </view>
 
     <view v-else class="item-list">
-      <view v-for="item in filteredItems" :key="item._id" class="item-row">
-        <text class="item-name">{{ item.name }}</text>
+      <view v-for="(item, index) in filteredItems" :key="item._id" class="item-row"
+        :class="{ 'has-divider': index < filteredItems.length - 1 }" hover-class="item-row--hover">
+        <view class="item-main">
+          <text class="item-name">{{ item.name }}</text>
+          <text v-if="item.code || item.specification" class="item-sub">
+            {{ item.code || item.specification }}
+          </text>
+        </view>
+
         <view class="item-stock">
           <text class="stock-label">库存</text>
           <text class="quantity" :class="{ 'quantity--low': item.quantity < 5 }">
             {{ item.quantity }}
           </text>
+          <text v-if="item.unit" class="stock-unit">{{ item.unit }}</text>
         </view>
       </view>
     </view>
 
     <!-- 右下角新增 FAB 悬浮按钮 -->
     <view class="fab-btn" hover-class="fab-btn--hover" @click="openCreatePage">
-      <van-icon name="plus" size="24px" color="#ffffff" />
+      <text class="fab-plus">＋</text>
     </view>
 
     <!-- 更多操作菜单 -->
     <van-action-sheet :show="showMoreSheet" :actions="moreActions" cancel-text="取消" close-on-click-action
       close-on-click-overlay @select="handleMoreSelect" @close="showMoreSheet = false"
       @cancel="showMoreSheet = false" />
-
   </view>
 </template>
 
@@ -126,6 +140,7 @@ const filteredItems = computed(() => {
     const matchesSearch =
       !search ||
       item.name.toLocaleLowerCase().includes(search) ||
+      (item.code?.toLocaleLowerCase().includes(search) ?? false) ||
       (item.barcode?.toLocaleLowerCase().includes(search) ?? false)
     return matchesGroup && matchesSearch
   })
@@ -237,9 +252,52 @@ function getErrorMessage(error: unknown): string {
 <style scoped>
 .page {
   min-height: 100vh;
-  padding: 20rpx 24rpx 150rpx;
+  padding: 20rpx 24rpx calc(160rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
-  background: #f5f7fa;
+  background: #f5f6f8;
+}
+
+/* 顶部搜索栏 + 扫码按钮 + 更多按钮 */
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.search-box {
+  flex: 1;
+  min-width: 0;
+  border-radius: 999rpx;
+  background: #ffffff;
+  border: 1rpx solid #e5e7eb;
+  overflow: hidden;
+}
+
+.search-box :deep(.van-search) {
+  padding: 6rpx 10rpx;
+}
+
+.tool-btn {
+  width: 68rpx;
+  height: 68rpx;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1rpx solid #e5e7eb;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.tool-btn--hover {
+  background: #f3f4f6;
+}
+
+.more-dots {
+  color: #1f2937;
+  font-size: 22rpx;
+  letter-spacing: 2rpx;
+  line-height: 1;
 }
 
 /* 商品分组筛选 */
@@ -247,7 +305,7 @@ function getErrorMessage(error: unknown): string {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin: 16rpx 0;
+  margin: 18rpx 0 16rpx;
 }
 
 .group-scroll {
@@ -263,7 +321,7 @@ function getErrorMessage(error: unknown): string {
 
 .group-chip {
   display: inline-flex;
-  min-height: 60rpx;
+  height: 58rpx;
   align-items: center;
   justify-content: center;
   margin-right: 12rpx;
@@ -273,7 +331,9 @@ function getErrorMessage(error: unknown): string {
   background: #ffffff;
   color: #4b5563;
   font-size: 23rpx;
+  font-weight: 500;
   white-space: nowrap;
+  box-sizing: border-box;
 }
 
 .group-chip--all {
@@ -281,118 +341,107 @@ function getErrorMessage(error: unknown): string {
   margin-right: 0;
 }
 
+.group-chip--hover {
+  background: #f9fafb;
+}
+
 .group-chip--active {
-  border-color: #1684fc;
-  background: #edf5ff;
-  color: #1684fc;
+  border-color: #1f2937;
+  background: #1f2937;
+  color: #ffffff;
   font-weight: 600;
-}
-
-/* 顶部搜索栏 + 搜索按钮 + 更多按钮 */
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12rpx;
-  padding-bottom: 16rpx;
-  border-bottom: 1rpx solid #e8ecf2;
-}
-
-.search-box {
-  flex: 1;
-  min-width: 0;
-  border-radius: 12rpx;
-  background: #ffffff;
-  border: 1rpx solid #e5e7eb;
-  overflow: hidden;
-}
-
-.toolbar :deep(.van-button) {
-  border-radius: 12rpx;
-}
-
-.search-box :deep(.van-search) {
-  padding: 6rpx 10rpx;
-}
-
-.scan-btn,
-.more-btn {
-  width: 66rpx;
-  height: 66rpx;
-  border-radius: 12rpx;
-  background: #ffffff;
-  border: 1rpx solid #e5e7eb;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.scan-btn--hover,
-.more-btn--hover {
-  background: #f3f4f6;
 }
 
 /* 通栏列表项 */
 .item-list {
-  display: flex;
-  flex-direction: column;
+  border-radius: 18rpx;
+  background: #ffffff;
+  border: 1rpx solid #ebedf0;
+  overflow: hidden;
 }
 
 .item-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 24rpx;
-  padding: 26rpx 4rpx;
-  border-bottom: 1rpx solid #e8ecf2;
+  gap: 20rpx;
+  padding: 26rpx 24rpx;
+  background: #ffffff;
+}
+
+.item-row.has-divider {
+  border-bottom: 1rpx solid #f2f3f5;
+}
+
+.item-row--hover {
+  background: #f9fafb;
+}
+
+.item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
 }
 
 .item-name {
-  flex: 1;
-  min-width: 0;
   overflow: hidden;
   font-size: 28rpx;
   font-weight: 600;
-  color: #111827;
+  color: #1f2937;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-sub {
+  overflow: hidden;
+  font-size: 22rpx;
+  color: #8b929c;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .item-stock {
   display: flex;
-  align-items: center;
-  gap: 12rpx;
+  align-items: baseline;
+  gap: 8rpx;
   flex-shrink: 0;
 }
 
 .stock-label {
-  color: #6b7280;
-  font-size: 23rpx;
+  color: #8b929c;
+  font-size: 22rpx;
 }
 
 .quantity {
-  min-width: 44rpx;
-  text-align: center;
-  font-size: 28rpx;
+  min-width: 40rpx;
+  text-align: right;
+  font-size: 30rpx;
   font-weight: 700;
-  color: #111827;
+  color: #1f2937;
 }
 
 .quantity--low {
-  color: #e67e22;
+  color: #c2410c;
+}
+
+.stock-unit {
+  color: #6b7280;
+  font-size: 22rpx;
 }
 
 /* 右下角 FAB 悬浮按钮 */
 .fab-btn {
   position: fixed;
-  right: 36rpx;
-  bottom: calc(48rpx + env(safe-area-inset-bottom));
+  right: 32rpx;
+  bottom: calc(44rpx + env(safe-area-inset-bottom));
   z-index: 15;
-  width: 104rpx;
-  height: 104rpx;
-  border-radius: 20rpx;
-  background: linear-gradient(135deg, #1684fc 0%, #3b9eff 100%);
-  box-shadow: 0 12rpx 28rpx rgba(22, 132, 252, 0.36);
+  width: 100rpx;
+  height: 100rpx;
+  border-radius: 16rpx;
+  background: #1f2937;
+  box-shadow: 0 10rpx 24rpx rgba(31, 41, 55, 0.22);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -400,6 +449,13 @@ function getErrorMessage(error: unknown): string {
 
 .fab-btn--hover {
   opacity: 0.9;
+}
+
+.fab-plus {
+  color: #ffffff;
+  font-size: 40rpx;
+  font-weight: 400;
+  line-height: 1;
 }
 
 /* 加载 / 空状态 */
@@ -410,11 +466,20 @@ function getErrorMessage(error: unknown): string {
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  border-radius: 18rpx;
+  background: #ffffff;
+  border: 1rpx solid #ebedf0;
   text-align: center;
 }
 
+.empty-mark {
+  color: #9ca3af;
+  font-size: 44rpx;
+  line-height: 1.2;
+}
+
 .state-title {
-  margin-top: 14rpx;
+  margin-top: 12rpx;
   color: #1f2937;
   font-size: 28rpx;
   font-weight: 600;
@@ -428,15 +493,15 @@ function getErrorMessage(error: unknown): string {
 
 /* 错误提示 */
 .error-banner {
-  margin-top: 16rpx;
+  margin-bottom: 16rpx;
   padding: 18rpx 20rpx;
-  border-radius: 14rpx;
+  border-radius: 16rpx;
   background: #fef2f2;
   border: 1rpx solid #fecaca;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16rpx;
+  gap: 14rpx;
 }
 
 .error-left {
@@ -446,6 +511,20 @@ function getErrorMessage(error: unknown): string {
   flex: 1;
 }
 
+.error-dot {
+  width: 28rpx;
+  height: 28rpx;
+  border-radius: 50%;
+  background: #fee2e2;
+  color: #dc2626;
+  font-size: 20rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
 .error-text {
   color: #b91c1c;
   font-size: 23rpx;
@@ -453,13 +532,20 @@ function getErrorMessage(error: unknown): string {
 }
 
 .retry-btn {
-  padding: 8rpx 18rpx;
-  border-radius: 12rpx;
+  height: 54rpx;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
   background: #dc2626;
   color: #ffffff;
   font-size: 22rpx;
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
+.retry-btn--hover {
+  opacity: 0.9;
+}
 </style>

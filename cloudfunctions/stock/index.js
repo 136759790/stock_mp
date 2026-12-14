@@ -655,14 +655,29 @@ async function handleInventoryAction(action, event, openid) {
       groups: result.data.map((group) => ({
         groupId: group._id,
         name: group.name,
+        parentId: group.parentId || "",
       })),
     });
   }
 
   if (action === "createProductGroup") {
     const name = typeof data.name === "string" ? data.name.trim() : "";
+    const parentId =
+      typeof data.parentId === "string" ? data.parentId.trim() : "";
     if (!name || name.length > 40) {
       return failure(400, "分组名称长度须为 1 至 40 个字符");
+    }
+
+    if (parentId) {
+      const parentResult = await db
+        .collection(GROUP_COLLECTION)
+        .where({ _id: parentId, tenantId })
+        .limit(1)
+        .get();
+      const parent = parentResult.data[0];
+      if (!parent || parent.parentId) {
+        return failure(400, "一级类别不存在");
+      }
     }
 
     const groups = await db
@@ -671,16 +686,24 @@ async function handleInventoryAction(action, event, openid) {
       .limit(100)
       .get();
     const duplicate = groups.data.some(
-      (group) => group.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      (group) =>
+        (group.parentId || "") === parentId &&
+        group.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
     );
     if (duplicate) {
       return failure(409, "该分组名称已存在");
     }
 
-    const group = { tenantId, name, createdBy: openid, createdAt: Date.now() };
+    const group = {
+      tenantId,
+      name,
+      parentId,
+      createdBy: openid,
+      createdAt: Date.now(),
+    };
     const result = await db.collection(GROUP_COLLECTION).add({ data: group });
     return success(
-      { group: { groupId: result._id, name } },
+      { group: { groupId: result._id, name, parentId } },
       "分组创建成功",
     );
   }
@@ -695,6 +718,9 @@ async function handleInventoryAction(action, event, openid) {
       ["specification", 80, "规格"],
       ["location", 100, "存放位置"],
       ["notes", 500, "备注"],
+      ["unit", 20, "计量单位"],
+      ["code", 64, "商品编码"],
+      ["parentUnit", 20, "父级单位"],
     ];
     const itemFields = {};
     for (const [field, maxLength, label] of stringFields) {
@@ -704,11 +730,105 @@ async function handleInventoryAction(action, event, openid) {
       }
       itemFields[field] = value.trim();
     }
+    if (!itemFields.unit) {
+      itemFields.unit = "件";
+    }
+
+    let price;
+    if (data.price !== undefined && data.price !== null && data.price !== "") {
+      price = typeof data.price === "number" ? data.price : Number(data.price);
+      if (
+        !Number.isFinite(price) ||
+        price < 0 ||
+        price > 999999999.99 ||
+        Math.abs(price * 100 - Math.round(price * 100)) > 1e-8
+      ) {
+        return failure(400, "商品价格格式无效或最多保留两位小数");
+      }
+      itemFields.price = Math.round(price * 100) / 100;
+    }
+
+    for (const [field, label] of [
+      ["purchasePrice", "入库参考价"],
+      ["salePrice", "出库参考价"],
+    ]) {
+      if (data[field] !== undefined && data[field] !== null && data[field] !== "") {
+        const value =
+          typeof data[field] === "number" ? data[field] : Number(data[field]);
+        if (
+          !Number.isFinite(value) ||
+          value < 0 ||
+          value > 999999999.99 ||
+          Math.abs(value * 100 - Math.round(value * 100)) > 1e-8
+        ) {
+          return failure(400, `${label}格式无效或最多保留两位小数`);
+        }
+        itemFields[field] = Math.round(value * 100) / 100;
+      }
+    }
 
     const requiresExpiry =
       data.requiresExpiry === undefined ? false : data.requiresExpiry;
     if (typeof requiresExpiry !== "boolean") {
       return failure(400, "到期日期管理开关格式无效");
+    }
+
+    const lowStockThreshold =
+      data.lowStockThreshold === undefined || data.lowStockThreshold === ""
+        ? 1
+        : Number(data.lowStockThreshold);
+    if (
+      !Number.isSafeInteger(lowStockThreshold) ||
+      lowStockThreshold < 0 ||
+      lowStockThreshold > 999999999
+    ) {
+      return failure(400, "最低库存预警数量格式无效");
+    }
+
+    let highStockThreshold =
+      data.highStockThreshold === undefined ||
+      data.highStockThreshold === null ||
+      data.highStockThreshold === ""
+        ? 9999
+        : Number(data.highStockThreshold);
+    if (data.highStockThreshold !== undefined &&
+        data.highStockThreshold !== null &&
+        data.highStockThreshold !== "") {
+      if (
+        !Number.isSafeInteger(highStockThreshold) ||
+        highStockThreshold < 0 ||
+        highStockThreshold > 999999999
+      ) {
+        return failure(400, "最高库存预警数量格式无效");
+      }
+      if (highStockThreshold < lowStockThreshold) {
+        return failure(400, "最高预警不能小于最低预警");
+      }
+    }
+
+    let unitConversionRate;
+    if (itemFields.parentUnit) {
+      unitConversionRate =
+        data.unitConversionRate === undefined
+          ? NaN
+          : Number(data.unitConversionRate);
+      if (
+        !Number.isFinite(unitConversionRate) ||
+        unitConversionRate <= 0
+      ) {
+        return failure(400, "换算比率格式无效");
+      }
+    }
+
+    if (
+      data.imageFileId !== undefined &&
+      (typeof data.imageFileId !== "string" ||
+        (data.imageFileId && !data.imageFileId.startsWith("cloud://")))
+    ) {
+      return failure(400, "商品图片文件 ID 无效");
+    }
+    if (data.imageFileId) {
+      itemFields.imageFileId = data.imageFileId;
     }
 
     if (data.barcode !== undefined && typeof data.barcode !== "string") {
@@ -761,6 +881,52 @@ async function handleInventoryAction(action, event, openid) {
       }
     }
 
+    let code = typeof itemFields.code === "string" ? itemFields.code.trim() : "";
+    if (code) {
+      const duplicateCode = await db
+        .collection(ITEM_COLLECTION)
+        .where({ tenantId, code })
+        .limit(1)
+        .get();
+      if (duplicateCode.data.length > 0) {
+        return failure(409, "该商品编码已存在");
+      }
+    } else {
+      const existingItems = await db
+        .collection(ITEM_COLLECTION)
+        .where({ tenantId })
+        .field({ code: true })
+        .limit(1000)
+        .get();
+      let maxSequence = 0;
+      for (const item of existingItems.data || []) {
+        const match =
+          typeof item.code === "string"
+            ? item.code.trim().match(/^SP(\d+)$/i)
+            : null;
+        if (match) {
+          maxSequence = Math.max(maxSequence, Number(match[1]));
+        }
+      }
+
+      for (let sequence = maxSequence + 1; sequence < maxSequence + 1001; sequence += 1) {
+        const candidate = `SP${String(sequence).padStart(3, "0")}`;
+        const duplicateCode = await db
+          .collection(ITEM_COLLECTION)
+          .where({ tenantId, code: candidate })
+          .limit(1)
+          .get();
+        if (duplicateCode.data.length === 0) {
+          code = candidate;
+          break;
+        }
+      }
+      if (!code) {
+        throw new Error("生成商品编码失败，请重试");
+      }
+    }
+    itemFields.code = code;
+
     const now = Date.now();
     const item = {
       tenantId,
@@ -771,12 +937,47 @@ async function handleInventoryAction(action, event, openid) {
       groupName,
       ...itemFields,
       requiresExpiry,
+      lowStockThreshold,
+      ...(highStockThreshold !== undefined ? { highStockThreshold } : {}),
+      ...(unitConversionRate !== undefined ? { unitConversionRate } : {}),
       quantity: 0,
       createdAt: now,
       updatedAt: now,
     };
     const result = await db.collection(ITEM_COLLECTION).add({ data: item });
     return success({ item: { _id: result._id, ...item } }, "商品创建成功");
+  }
+
+  if (action === "updateInventoryItemImage") {
+    const productId =
+      typeof data.productId === "string" ? data.productId.trim() : "";
+    const imageFileId =
+      typeof data.imageFileId === "string" ? data.imageFileId.trim() : "";
+    if (!productId) {
+      return failure(400, "商品 ID 无效");
+    }
+    if (!imageFileId.startsWith("cloud://")) {
+      return failure(400, "商品图片文件 ID 无效");
+    }
+
+    const itemResult = await db
+      .collection(ITEM_COLLECTION)
+      .where({ _id: productId, tenantId })
+      .limit(1)
+      .get();
+    const existing = itemResult.data[0];
+    if (!existing) {
+      return failure(404, "商品不存在");
+    }
+
+    const updatedAt = Date.now();
+    await db.collection(ITEM_COLLECTION).doc(existing._id).update({
+      data: { imageFileId, updatedAt },
+    });
+    return success(
+      { item: { ...existing, imageFileId, updatedAt } },
+      "商品图片更新成功",
+    );
   }
 
   if (action === "adjustInventoryItem") {
@@ -881,6 +1082,7 @@ exports.main = async (event = {}) => {
       case "listProductGroups":
       case "createProductGroup":
       case "createInventoryItem":
+      case "updateInventoryItemImage":
       case "adjustInventoryItem":
         return await handleInventoryAction(action, event, openid);
       default:

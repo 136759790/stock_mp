@@ -39,6 +39,7 @@ export interface StockTenantRole {
 export interface StockProductGroup {
   groupId: string
   name: string
+  parentId?: string
 }
 
 interface StockFunctionResponse<TResult> {
@@ -177,6 +178,18 @@ export function createStockInventoryItem(
   return callStock('createInventoryItem', { ...item }, tenantId)
 }
 
+export function updateStockInventoryItemImage(
+  tenantId: string,
+  productId: string,
+  imageFileId: string,
+): Promise<{ item: InventoryItem }> {
+  return callStock(
+    'updateInventoryItemImage',
+    { productId, imageFileId },
+    tenantId,
+  )
+}
+
 export function listStockProductGroups(
   tenantId: string,
 ): Promise<{ groups: StockProductGroup[] }> {
@@ -186,8 +199,9 @@ export function listStockProductGroups(
 export function createStockProductGroup(
   tenantId: string,
   name: string,
+  parentId = '',
 ): Promise<{ group: StockProductGroup }> {
-  return callStock('createProductGroup', { name }, tenantId)
+  return callStock('createProductGroup', { name, parentId }, tenantId)
 }
 
 export function adjustStockInventoryItem(

@@ -69,7 +69,7 @@
           <text class="summary-value" :class="{ warning: !loading && lowStockCount > 0 }">
             {{ loading ? '--' : lowStockCount }}
           </text>
-          <text class="summary-sub">数量 &lt; 5</text>
+          <text class="summary-sub">低于预警数量</text>
         </view>
       </view>
 
@@ -87,21 +87,20 @@
           <view class="section-bar" />
           <text class="section-title">快捷操作</text>
         </view>
-        <van-tag plain type="primary" size="medium">高频</van-tag>
       </view>
 
       <view class="action-list">
         <view class="action-grid">
           <view class="action-card" hover-class="action-card--hover" @click="handleStockIn">
             <view class="action-icon in">
-              <van-icon name="down" size="22px" color="#0d9488" />
+              <UniIcons type="download" size="22" color="#0d9488" />
             </view>
             <text class="action-title">入库</text>
           </view>
 
           <view class="action-card" hover-class="action-card--hover" @click="handleStockOut">
             <view class="action-icon out">
-              <van-icon name="arrow-up" size="22px" color="#1684fc" />
+              <UniIcons type="upload" size="22" color="#1684fc" />
             </view>
             <text class="action-title">出库</text>
           </view>
@@ -172,6 +171,7 @@
 
 <script setup lang="ts">
 import { onShow } from '@dcloudio/uni-app'
+import UniIcons from '@dcloudio/uni-ui/lib/uni-icons/uni-icons.vue'
 import { computed, ref } from 'vue'
 import { listInventory } from '@/services/inventory'
 import { useAuthStore } from '@/stores/auth'
@@ -193,7 +193,11 @@ const totalQuantity = computed(() =>
   items.value.reduce((sum, item) => sum + item.quantity, 0),
 )
 const lowStockCount = computed(
-  () => items.value.filter((item) => item.quantity < 5).length,
+  () =>
+    items.value.filter(
+      (item) =>
+        item.quantity < (item.lowStockThreshold === undefined ? 5 : item.lowStockThreshold),
+    ).length,
 )
 let summaryRequestId = 0
 
@@ -251,7 +255,7 @@ async function loadSummary() {
 }
 
 function openInventory() {
-  uni.switchTab({ url: '/pages/index/index' })
+  uni.switchTab({ url: '/pages/product/index' })
 }
 
 function handleStockIn() {

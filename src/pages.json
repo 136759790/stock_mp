@@ -20,7 +20,7 @@
       }
     },
     {
-      "path": "pages/index/index",
+      "path": "pages/product/index",
       "style": {
         "navigationBarTitleText": "商品",
         "navigationBarBackgroundColor": "#ffffff",
@@ -43,6 +43,7 @@
         "backgroundColor": "#f5f6f8",
         "usingComponents": {
           "van-button": "/wxcomponents/vant/button/index",
+          "van-cell": "/wxcomponents/vant/cell/index",
           "van-cell-group": "/wxcomponents/vant/cell-group/index",
           "van-dropdown-menu": "/wxcomponents/vant/dropdown-menu/index",
           "van-dropdown-item": "/wxcomponents/vant/dropdown-item/index",
@@ -50,6 +51,21 @@
           "van-icon": "/wxcomponents/vant/icon/index",
           "van-popup": "/wxcomponents/vant/popup/index",
           "van-switch": "/wxcomponents/vant/switch/index"
+        }
+      }
+    },
+    {
+      "path": "pages/product/category/index",
+      "style": {
+        "navigationBarTitleText": "商品分类",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-popup": "/wxcomponents/vant/popup/index",
+          "van-search": "/wxcomponents/vant/search/index"
         }
       }
     },
@@ -179,7 +195,10 @@
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8",
         "usingComponents": {
-          "van-icon": "/wxcomponents/vant/icon/index"
+          "van-button": "/wxcomponents/vant/button/index",
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-popup": "/wxcomponents/vant/popup/index"
         }
       }
     }
@@ -197,7 +216,7 @@
         "text": "首页"
       },
       {
-        "pagePath": "pages/index/index",
+        "pagePath": "pages/product/index",
         "iconPath": "static/tabbar/stock.png",
         "selectedIconPath": "static/tabbar/stock-active.png",
         "text": "商品"

@@ -12,6 +12,7 @@
   "dependencies": {
     "@dcloudio/types": "3.4.31",
     "@dcloudio/uni-app": "3.0.0-alpha-5030820261124002",
+    "@dcloudio/uni-ui": "^1.5.12",
     "@vant/weapp": "^1.11.7",
     "pinia": "^2.1.7",
     "vue": "^3.4.21"
@@ -19,6 +20,7 @@
   "devDependencies": {
     "@dcloudio/uni-mp-weixin": "3.0.0-alpha-5030820261124002",
     "@dcloudio/vite-plugin-uni": "3.0.0-alpha-5030820261124002",
+    "sass": "^1.109.0",
     "typescript": "~5.4.5",
     "vite": "5.2.8",
     "vue-tsc": "^2.0.6"
