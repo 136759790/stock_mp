@@ -17,6 +17,14 @@ const INVITE_COLLECTION = "st_tenant_invites";
 const TENANT_ROLE_COLLECTION = "st_tenant_roles";
 const ITEM_COLLECTION = "st_items";
 const GROUP_COLLECTION = "st_groups";
+const OPTION_COLLECTION = "st_stock_options";
+const CONTACT_COLLECTION = "st_contacts";
+const WAREHOUSE_COLLECTION = "st_warehouses";
+const INBOUND_COLLECTION = "st_inbound_records";
+const FIXED_STOCK_TYPES = {
+  inbound: ["采购入库", "退货入库", "调拨入库", "盘点入库"],
+  outbound: ["销售出库", "采购退货", "调拨出库", "盘点出库"],
+};
 
 const success = (data, msg = "操作成功") => ({ code: 200, msg, data });
 const failure = (code, msg) => ({ code, msg });
@@ -629,6 +637,8 @@ async function handleInventoryAction(action, event, openid) {
   if (
     action !== "listInventory" &&
     action !== "listProductGroups" &&
+    action !== "listStockOptions" &&
+    action !== "listStockContacts" &&
     !["admin", "owner", "operator"].includes(member.role)
   ) {
     return failure(403, "当前成员没有库存操作权限");
@@ -856,7 +866,9 @@ async function handleInventoryAction(action, event, openid) {
 
     if (!barcode) {
       for (let attempt = 0; attempt < 5; attempt += 1) {
-        const candidate = `ST${crypto.randomBytes(6).toString("hex").toUpperCase()}`;
+        const candidate = String(
+          crypto.randomInt(1000000000000, 10000000000000),
+        );
         const duplicate = await db
           .collection(ITEM_COLLECTION)
           .where({ tenantId, barcode: candidate })
@@ -980,6 +992,423 @@ async function handleInventoryAction(action, event, openid) {
     );
   }
 
+  if (action === "listStockOptions") {
+    const type = typeof data.type === "string" ? data.type.trim() : "";
+    if (type === "inboundType") {
+      return success({
+        options: FIXED_STOCK_TYPES.inbound.map((name, index) => ({
+          optionId: `inbound-type-${index + 1}`,
+          name,
+          type,
+        })),
+      });
+    }
+    if (type === "outboundType") {
+      return success({
+        options: FIXED_STOCK_TYPES.outbound.map((name, index) => ({
+          optionId: `outbound-type-${index + 1}`,
+          name,
+          type,
+        })),
+      });
+    }
+    if (type === "warehouse") {
+      const result = await db
+        .collection(WAREHOUSE_COLLECTION)
+        .where({ tenantId })
+        .orderBy("name", "asc")
+        .limit(100)
+        .get();
+      return success({
+        options: result.data.map((warehouse) => ({
+          optionId: warehouse._id,
+          name: warehouse.name,
+          phone: warehouse.contact || "",
+          address: warehouse.description || "",
+          type: "warehouse",
+        })),
+      });
+    }
+    if (!["title", "supplier"].includes(type)) {
+      return failure(400, "选项类型无效");
+    }
+    if (type === "supplier") {
+      const result = await db
+        .collection(CONTACT_COLLECTION)
+        .where({ tenantId, type: "supplier" })
+        .orderBy("name", "asc")
+        .limit(100)
+        .get();
+      return success({
+        options: result.data.map((contact) => ({
+          optionId: contact._id,
+          name: contact.name,
+          phone: contact.phone || "",
+          address: contact.address || "",
+          type: "supplier",
+        })),
+      });
+    }
+    const result = await db
+      .collection(OPTION_COLLECTION)
+      .where({ tenantId, type })
+      .orderBy("name", "asc")
+      .limit(100)
+      .get();
+    return success({
+      options: result.data.map((option) => ({
+        optionId: option._id,
+        name: option.name,
+        type: option.type,
+      })),
+    });
+  }
+
+  if (action === "createStockOption") {
+    const type = typeof data.type === "string" ? data.type.trim() : "";
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    if (type === "inboundType" || type === "outboundType") {
+      return failure(400, "入出库类型为系统固定值，不允许新增或修改");
+    }
+    if (type === "warehouse") {
+      const contact =
+        typeof data.contact === "string" ? data.contact.trim() : "";
+      const description =
+        typeof data.description === "string" ? data.description.trim() : "";
+      if (!name || name.length > 40) {
+        return failure(400, "仓库名称长度须为 1 至 40 个字符");
+      }
+      if (contact.length > 40) {
+        return failure(400, "联系人最多可输入 40 个字符");
+      }
+      if (description.length > 200) {
+        return failure(400, "描述最多可输入 200 个字符");
+      }
+      const existing = await db
+        .collection(WAREHOUSE_COLLECTION)
+        .where({ tenantId })
+        .limit(100)
+        .get();
+      if (
+        existing.data.some(
+          (warehouse) =>
+            typeof warehouse.name === "string" &&
+            warehouse.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+        )
+      ) {
+        return failure(409, "该仓库名称已存在");
+      }
+      const now = Date.now();
+      const warehouse = {
+        tenantId,
+        name,
+        contact,
+        description,
+        createdBy: openid,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const result = await db.collection(WAREHOUSE_COLLECTION).add({
+        data: warehouse,
+      });
+      return success(
+        {
+          warehouse: {
+            warehouseId: result._id,
+            name,
+            contact,
+            description,
+          },
+          option: {
+            optionId: result._id,
+            name,
+            type: "warehouse",
+          },
+        },
+        "仓库新增成功",
+      );
+    }
+    if (!["title", "supplier"].includes(type)) {
+      return failure(400, "选项类型无效");
+    }
+    if (!name || name.length > 40) {
+      return failure(400, "名称长度须为 1 至 40 个字符");
+    }
+    if (type === "supplier") {
+      const phone = typeof data.phone === "string" ? data.phone.trim() : "";
+      const address =
+        typeof data.address === "string" ? data.address.trim() : "";
+      if (phone.length > 20) {
+        return failure(400, "手机号最多可输入 20 个字符");
+      }
+      if (address.length > 200) {
+        return failure(400, "地址最多可输入 200 个字符");
+      }
+      const existing = await db
+        .collection(CONTACT_COLLECTION)
+        .where({ tenantId, type: "supplier" })
+        .limit(100)
+        .get();
+      if (
+        existing.data.some(
+          (contact) =>
+            typeof contact.name === "string" &&
+            contact.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+        )
+      ) {
+        return failure(409, "该供应商已存在");
+      }
+      const now = Date.now();
+      const contact = {
+        tenantId,
+        type: "supplier",
+        name,
+        phone,
+        address,
+        createdBy: openid,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const result = await db.collection(CONTACT_COLLECTION).add({
+        data: contact,
+      });
+      return success(
+        {
+          option: {
+            optionId: result._id,
+            name,
+            phone,
+            address,
+            type: "supplier",
+          },
+        },
+        "供应商新增成功",
+      );
+    }
+    const existing = await db
+      .collection(OPTION_COLLECTION)
+      .where({ tenantId, type })
+      .limit(100)
+      .get();
+    if (
+      existing.data.some(
+        (option) =>
+          typeof option.name === "string" &&
+          option.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      )
+    ) {
+      return failure(409, "该名称已存在");
+    }
+    const now = Date.now();
+    const option = {
+      tenantId,
+      type,
+      name,
+      createdBy: openid,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const result = await db.collection(OPTION_COLLECTION).add({ data: option });
+    return success(
+      { option: { optionId: result._id, name, type } },
+      "新增成功",
+    );
+  }
+
+  if (action === "listStockContacts") {
+    const type = typeof data.type === "string" ? data.type.trim() : "";
+    if (!["customer", "supplier"].includes(type)) {
+      return failure(400, "联系人类型无效");
+    }
+    const result = await db
+      .collection(CONTACT_COLLECTION)
+      .where({ tenantId, type })
+      .orderBy("name", "asc")
+      .limit(100)
+      .get();
+    return success({
+      contacts: result.data.map((contact) => ({
+        contactId: contact._id,
+        type: contact.type,
+        name: contact.name,
+        phone: contact.phone || "",
+        address: contact.address || "",
+      })),
+    });
+  }
+
+  if (action === "createStockContact") {
+    const type = typeof data.type === "string" ? data.type.trim() : "";
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    const phone = typeof data.phone === "string" ? data.phone.trim() : "";
+    const address =
+      typeof data.address === "string" ? data.address.trim() : "";
+    if (!["customer", "supplier"].includes(type)) {
+      return failure(400, "联系人类型无效");
+    }
+    if (!name || name.length > 40) {
+      return failure(400, "姓名长度须为 1 至 40 个字符");
+    }
+    if (phone.length > 20) {
+      return failure(400, "手机号最多可输入 20 个字符");
+    }
+    if (address.length > 200) {
+      return failure(400, "地址最多可输入 200 个字符");
+    }
+    const existing = await db
+      .collection(CONTACT_COLLECTION)
+      .where({ tenantId, type })
+      .limit(100)
+      .get();
+    if (
+      existing.data.some(
+        (contact) =>
+          typeof contact.name === "string" &&
+          contact.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      )
+    ) {
+      return failure(409, type === "supplier" ? "该供应商已存在" : "该客户已存在");
+    }
+    const now = Date.now();
+    const contact = {
+      tenantId,
+      type,
+      name,
+      phone,
+      address,
+      createdBy: openid,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const result = await db.collection(CONTACT_COLLECTION).add({
+      data: contact,
+    });
+    return success(
+      {
+        contact: {
+          contactId: result._id,
+          type,
+          name,
+          phone,
+          address,
+        },
+      },
+      type === "supplier" ? "供应商新增成功" : "客户新增成功",
+    );
+  }
+
+  if (action === "createInboundRecord") {
+    const date = typeof data.date === "string" ? data.date.trim() : "";
+    const title = typeof data.title === "string" ? data.title.trim() : "";
+    const supplier =
+      typeof data.supplier === "string" ? data.supplier.trim() : "";
+    const warehouse =
+      typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    const recorder =
+      typeof data.recorder === "string" ? data.recorder.trim() : "";
+    const recorderId =
+      typeof data.recorderId === "string" ? data.recorderId.trim() : "";
+    const notes = typeof data.notes === "string" ? data.notes.trim() : "";
+    const imageFileIds = Array.isArray(data.imageFileIds)
+      ? data.imageFileIds.filter(
+          (fileId) =>
+            typeof fileId === "string" && fileId.startsWith("cloud://"),
+        )
+      : [];
+    const items = Array.isArray(data.items) ? data.items : [];
+
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return failure(400, "入库日期无效");
+    }
+    if (!title) {
+      return failure(400, "请选择入库标题");
+    }
+    if (!supplier) {
+      return failure(400, "请选择供应商");
+    }
+    if (!warehouse) {
+      return failure(400, "请选择存储仓库");
+    }
+    if (!recorder) {
+      return failure(400, "请选择记录人");
+    }
+    if (items.length === 0) {
+      return failure(400, "请至少添加一个入库商品");
+    }
+
+    const normalizedItems = [];
+    for (const item of items) {
+      const productId =
+        typeof item.productId === "string" ? item.productId.trim() : "";
+      const quantity = Number(item.quantity);
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      const code = typeof item.code === "string" ? item.code.trim() : "";
+      const unit = typeof item.unit === "string" ? item.unit.trim() : "";
+      if (!productId || !name || !Number.isSafeInteger(quantity) || quantity <= 0) {
+        return failure(400, "入库商品或数量无效");
+      }
+      normalizedItems.push({ productId, name, code, unit, quantity });
+    }
+
+    const transaction = await db.startTransaction();
+    try {
+      for (const entry of normalizedItems) {
+        const itemResult = await transaction
+          .collection(ITEM_COLLECTION)
+          .where({ _id: entry.productId, tenantId })
+          .limit(1)
+          .get();
+        const existing = itemResult.data[0];
+        if (!existing) {
+          await transaction.rollback();
+          return failure(404, `商品不存在：${entry.name}`);
+        }
+        const quantity = existing.quantity + entry.quantity;
+        await transaction.collection(ITEM_COLLECTION).doc(existing._id).update({
+          data: { quantity, updatedAt: Date.now() },
+        });
+      }
+
+      const now = Date.now();
+      const record = {
+        tenantId,
+        date,
+        title,
+        supplier,
+        warehouse,
+        recorder,
+        recorderId,
+        items: normalizedItems,
+        totalQuantity: normalizedItems.reduce(
+          (total, entry) => total + entry.quantity,
+          0,
+        ),
+        imageFileIds,
+        notes,
+        type: "inbound",
+        status: "completed",
+        createdBy: openid,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const result = await transaction.collection(INBOUND_COLLECTION).add({
+        data: record,
+      });
+      await transaction.commit();
+      return success(
+        { record: { _id: result._id, ...record } },
+        "入库保存成功",
+      );
+    } catch (error) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error("入库事务回滚失败", rollbackError);
+      }
+      throw error;
+    }
+  }
+
   if (action === "adjustInventoryItem") {
     const id = typeof data.id === "string" ? data.id : "";
     const delta = Number(data.delta);
@@ -1082,6 +1511,11 @@ exports.main = async (event = {}) => {
       case "listProductGroups":
       case "createProductGroup":
       case "createInventoryItem":
+      case "listStockOptions":
+      case "createStockOption":
+      case "listStockContacts":
+      case "createStockContact":
+      case "createInboundRecord":
       case "updateInventoryItemImage":
       case "adjustInventoryItem":
         return await handleInventoryAction(action, event, openid);

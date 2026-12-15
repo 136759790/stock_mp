@@ -42,6 +42,39 @@ export interface StockProductGroup {
   parentId?: string
 }
 
+export interface StockOption {
+  optionId: string
+  name: string
+  type: 'title' | 'supplier' | 'warehouse' | 'inboundType' | 'outboundType'
+  phone?: string
+  address?: string
+}
+
+export interface StockContact {
+  contactId: string
+  type: 'customer' | 'supplier'
+  name: string
+  phone: string
+  address: string
+}
+
+export function listStockContacts(
+  tenantId: string,
+  type: 'customer' | 'supplier',
+): Promise<{ contacts: StockContact[] }> {
+  return callStock('listStockContacts', { type }, tenantId)
+}
+
+export function createStockContact(
+  tenantId: string,
+  type: 'customer' | 'supplier',
+  name: string,
+  phone = '',
+  address = '',
+): Promise<{ contact: StockContact }> {
+  return callStock('createStockContact', { type, name, phone, address }, tenantId)
+}
+
 interface StockFunctionResponse<TResult> {
   code: number
   msg: string
@@ -210,4 +243,45 @@ export function adjustStockInventoryItem(
   delta: number,
 ): Promise<{ item: InventoryItem }> {
   return callStock('adjustInventoryItem', { id, delta }, tenantId)
+}
+
+export function listStockOptions(
+  tenantId: string,
+  type: 'title' | 'supplier' | 'warehouse' | 'inboundType' | 'outboundType',
+): Promise<{ options: StockOption[] }> {
+  return callStock('listStockOptions', { type }, tenantId)
+}
+
+export function createStockOption(
+  tenantId: string,
+  type: 'title' | 'supplier' | 'warehouse' | 'inboundType' | 'outboundType',
+  name: string,
+  details?: { phone?: string; address?: string; contact?: string; description?: string },
+): Promise<{ option: StockOption }> {
+  return callStock('createStockOption', { type, name, ...details }, tenantId)
+}
+
+export interface InboundRecordItem {
+  productId: string
+  name: string
+  code?: string
+  unit?: string
+  quantity: number
+}
+
+export function createInboundRecord(
+  tenantId: string,
+  record: {
+    date: string
+    title: string
+    supplier: string
+    warehouse: string
+    recorder: string
+    recorderId: string
+    items: InboundRecordItem[]
+    imageFileIds: string[]
+    notes: string
+  },
+): Promise<{ record: Record<string, unknown> }> {
+  return callStock('createInboundRecord', record, tenantId)
 }

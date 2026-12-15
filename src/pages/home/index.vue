@@ -259,7 +259,7 @@ function openInventory() {
 }
 
 function handleStockIn() {
-  uni.switchTab({ url: '/pages/operations/index' })
+  uni.navigateTo({ url: '/pages/stock/inbound/index' })
 }
 
 function handleStockOut() {

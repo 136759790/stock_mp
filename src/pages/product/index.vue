@@ -14,22 +14,38 @@
       </view>
     </view>
 
-    <!-- 固定“全部”，分组横向滚动 -->
+    <!-- 一级分类横向筛选 -->
     <view class="group-filter">
-      <view class="group-chip group-chip--all" :class="{ 'group-chip--active': !selectedGroupId }"
-        hover-class="group-chip--hover" @click="selectGroup('')">
+      <view class="group-chip group-chip--all" :class="{ 'group-chip--active': !selectedPrimaryGroupId }"
+        hover-class="group-chip--hover" @click="selectPrimaryGroup('')">
         <text>全部</text>
       </view>
       <scroll-view class="group-scroll" scroll-x :show-scrollbar="false">
         <view class="group-scroll-inner">
-          <view v-for="group in groups" :key="group.groupId" class="group-chip"
-            :class="{ 'group-chip--active': selectedGroupId === group.groupId }" hover-class="group-chip--hover"
-            @click="selectGroup(group.groupId)">
-            <text>{{ group.name }}</text>
+          <view v-for="primary in primaryGroups" :key="primary.groupId" class="group-chip"
+            :class="{ 'group-chip--active': selectedPrimaryGroupId === primary.groupId }"
+            hover-class="group-chip--hover" @click="selectPrimaryGroup(primary.groupId)">
+            <text>{{ primary.name }}</text>
           </view>
         </view>
       </scroll-view>
     </view>
+
+    <!-- 选中一级分类后展示二级分类 -->
+    <scroll-view v-if="secondaryGroups.length > 0" class="secondary-filter" scroll-x :show-scrollbar="false">
+      <view class="secondary-filter-inner">
+        <view class="secondary-chip"
+          :class="{ 'secondary-chip--active': selectedPrimaryGroupId && !selectedSecondaryGroupId }"
+          hover-class="secondary-chip--hover" @click="selectSecondaryGroup('')">
+          <text>全部</text>
+        </view>
+        <view v-for="secondary in secondaryGroups" :key="secondary.groupId" class="secondary-chip"
+          :class="{ 'secondary-chip--active': selectedSecondaryGroupId === secondary.groupId }"
+          hover-class="secondary-chip--hover" @click="selectSecondaryGroup(secondary.groupId)">
+          <text>{{ secondary.name }}</text>
+        </view>
+      </view>
+    </scroll-view>
 
     <!-- 错误提示条 -->
     <view v-if="errorMessage" class="error-banner">
@@ -72,11 +88,18 @@
 
     <view v-else class="item-list">
       <view v-for="(item, index) in filteredItems" :key="item._id" class="item-row"
-        :class="{ 'has-divider': index < filteredItems.length - 1 }" hover-class="item-row--hover">
+        :class="{ 'has-divider': index < filteredItems.length - 1 }" hover-class="item-row--hover"
+        @click="openDetail(item)">
+        <view class="item-avatar">
+          <image v-if="itemImageUrls[item._id]" class="item-avatar-image" :src="itemImageUrls[item._id]"
+            mode="aspectFill" />
+          <van-icon v-else name="photo-o" size="22px" color="#a1a6ae" />
+        </view>
+
         <view class="item-main">
           <text class="item-name">{{ item.name }}</text>
-          <text v-if="item.code || item.specification" class="item-sub">
-            {{ item.code || item.specification }}
+          <text v-if="item.code" class="item-sub">
+            编号：{{ item.code }}
           </text>
         </view>
 
@@ -107,6 +130,7 @@ import { onShow } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { listInventory } from '@/services/inventory'
+import { cloudService } from '@/services/CloudService'
 import { listStockProductGroups, type StockProductGroup } from '@/services/stock'
 import type { InventoryItem } from '@/types/inventory'
 
@@ -117,8 +141,11 @@ interface MoreAction {
 
 const authStore = useAuthStore()
 const items = ref<InventoryItem[]>([])
+const itemImageUrls = ref<Record<string, string>>({})
 const groups = ref<StockProductGroup[]>([])
 const selectedGroupId = ref('')
+const selectedPrimaryGroupId = ref('')
+const selectedSecondaryGroupId = ref('')
 const keyword = ref('')
 const appliedKeyword = ref('')
 const loading = ref(false)
@@ -133,10 +160,23 @@ const moreActions: MoreAction[] = [
   { name: '重置搜索条件', key: 'resetSearch' },
 ]
 
+const primaryGroups = computed(() =>
+  groups.value.filter((group) => !group.parentId),
+)
+
+const secondaryGroups = computed(() =>
+  selectedPrimaryGroupId.value
+    ? groups.value.filter(
+      (group) => group.parentId === selectedPrimaryGroupId.value,
+    )
+    : [],
+)
+
 const filteredItems = computed(() => {
   const search = appliedKeyword.value.trim().toLocaleLowerCase()
   return items.value.filter((item) => {
-    const matchesGroup = !selectedGroupId.value || item.groupId === selectedGroupId.value
+    const matchesGroup =
+      !selectedGroupId.value || matchesSelectedGroup(item.groupId)
     const matchesSearch =
       !search ||
       item.name.toLocaleLowerCase().includes(search) ||
@@ -159,7 +199,10 @@ async function loadInventory() {
 
   if (loadedTenantId && loadedTenantId !== tenantId) {
     selectedGroupId.value = ''
+    selectedPrimaryGroupId.value = ''
+    selectedSecondaryGroupId.value = ''
     items.value = []
+    itemImageUrls.value = {}
     groups.value = []
   }
   loadedTenantId = tenantId
@@ -177,6 +220,7 @@ async function loadInventory() {
 
   if (inventoryResult.status === 'fulfilled') {
     items.value = inventoryResult.value
+    void resolveItemImageUrls(inventoryResult.value, requestId)
   } else {
     errors.push(getErrorMessage(inventoryResult.reason))
   }
@@ -190,8 +234,31 @@ async function loadInventory() {
   loading.value = false
 }
 
-function selectGroup(groupId: string) {
+function selectPrimaryGroup(groupId: string) {
+  selectedPrimaryGroupId.value = groupId
+  selectedSecondaryGroupId.value = ''
   selectedGroupId.value = groupId
+}
+
+function selectSecondaryGroup(groupId: string) {
+  selectedSecondaryGroupId.value = groupId
+  selectedGroupId.value = groupId || selectedPrimaryGroupId.value
+}
+
+function matchesSelectedGroup(itemGroupId?: string) {
+  if (!itemGroupId) return false
+  if (itemGroupId === selectedGroupId.value) return true
+
+  const selectedGroup = groups.value.find(
+    (group) => group.groupId === selectedGroupId.value,
+  )
+  if (!selectedGroup || selectedGroup.parentId) return false
+
+  return groups.value.some(
+    (group) =>
+      group.groupId === itemGroupId &&
+      group.parentId === selectedGroupId.value,
+  )
 }
 
 function handleSearchChange(event: { detail?: string | { value?: string } }) {
@@ -210,6 +277,26 @@ function triggerSearch() {
 function handleClearSearch() {
   keyword.value = ''
   appliedKeyword.value = ''
+}
+
+async function resolveItemImageUrls(itemList: InventoryItem[], requestId: number) {
+  const nextUrls: Record<string, string> = {}
+  await Promise.all(
+    itemList.map(async (item) => {
+      if (!item.imageFileId) {
+        nextUrls[item._id] = ''
+        return
+      }
+      try {
+        nextUrls[item._id] = await cloudService.getTempFileURL(item.imageFileId)
+      } catch {
+        nextUrls[item._id] = ''
+      }
+    }),
+  )
+  if (requestId === inventoryRequestId) {
+    itemImageUrls.value = nextUrls
+  }
 }
 
 function scanBarcode() {
@@ -242,6 +329,12 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
 
 function openCreatePage() {
   uni.navigateTo({ url: '/pages/product/create/index' })
+}
+
+function openDetail(item: InventoryItem) {
+  uni.navigateTo({
+    url: `/pages/product/detail/index?id=${encodeURIComponent(item._id)}`,
+  })
 }
 
 function getErrorMessage(error: unknown): string {
@@ -305,7 +398,7 @@ function getErrorMessage(error: unknown): string {
   display: flex;
   align-items: center;
   gap: 12rpx;
-  margin: 18rpx 0 16rpx;
+  margin: 18rpx 0 12rpx;
 }
 
 .group-scroll {
@@ -352,6 +445,44 @@ function getErrorMessage(error: unknown): string {
   font-weight: 600;
 }
 
+.secondary-filter {
+  width: 100%;
+  margin: 0 0 16rpx;
+  white-space: nowrap;
+}
+
+.secondary-filter-inner {
+  display: inline-flex;
+  align-items: center;
+}
+
+.secondary-chip {
+  height: 52rpx;
+  margin-right: 10rpx;
+  padding: 0 20rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 10rpx;
+  background: #ffffff;
+  color: #6b7280;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22rpx;
+  font-weight: 500;
+  box-sizing: border-box;
+}
+
+.secondary-chip--hover {
+  background: #f9fafb;
+}
+
+.secondary-chip--active {
+  border-color: #d1d5db;
+  background: #e9ecef;
+  color: #1f2937;
+  font-weight: 600;
+}
+
 /* 通栏列表项 */
 .item-list {
   border-radius: 18rpx;
@@ -365,7 +496,7 @@ function getErrorMessage(error: unknown): string {
   align-items: center;
   justify-content: space-between;
   gap: 20rpx;
-  padding: 26rpx 24rpx;
+  padding: 24rpx;
   background: #ffffff;
 }
 
@@ -375,6 +506,25 @@ function getErrorMessage(error: unknown): string {
 
 .item-row--hover {
   background: #f9fafb;
+}
+
+.item-avatar {
+  width: 88rpx;
+  height: 88rpx;
+  border-radius: 14rpx;
+  background: #f3f4f6;
+  border: 1rpx solid #eceef1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.item-avatar-image {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .item-main {

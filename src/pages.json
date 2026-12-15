@@ -55,6 +55,21 @@
       }
     },
     {
+      "path": "pages/product/detail/index",
+      "style": {
+        "navigationBarTitleText": "商品详情",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-cell": "/wxcomponents/vant/cell/index",
+          "van-cell-group": "/wxcomponents/vant/cell-group/index",
+          "van-action-sheet": "/wxcomponents/vant/action-sheet/index"
+        }
+      }
+    },
+    {
       "path": "pages/product/category/index",
       "style": {
         "navigationBarTitleText": "商品分类",
@@ -76,6 +91,51 @@
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8"
+      }
+    },
+    {
+      "path": "pages/stock/inbound/index",
+      "style": {
+        "navigationBarTitleText": "新增入库",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-action-sheet": "/wxcomponents/vant/action-sheet/index",
+          "van-cell": "/wxcomponents/vant/cell/index",
+          "van-cell-group": "/wxcomponents/vant/cell-group/index",
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-popup": "/wxcomponents/vant/popup/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/option-select/index",
+      "style": {
+        "navigationBarTitleText": "选择",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-popup": "/wxcomponents/vant/popup/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/product-select/index",
+      "style": {
+        "navigationBarTitleText": "选择商品",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
       }
     },
     {

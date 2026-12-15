@@ -27,7 +27,7 @@
                 {{ getSecondaryCategories(primary.groupId).length }} 个子分类
               </text>
             </view>
-
+            <van-icon name="arrow" size="16px" color="#9ca3af" />
           </view>
 
           <view class="tree-children">
@@ -39,11 +39,7 @@
                 <text class="branch-mark">└</text>
                 <text class="secondary-name">{{ secondary.name }}</text>
               </view>
-              <view class="radio-ring" :class="{
-                'is-checked': selectedSecondaryId === secondary.groupId,
-              }">
-                <view v-if="selectedSecondaryId === secondary.groupId" class="radio-core" />
-              </view>
+              <van-icon name="arrow" size="16px" color="#9ca3af" />
             </view>
 
             <view v-if="getSecondaryCategories(primary.groupId).length === 0" class="tree-child-empty">
@@ -225,11 +221,8 @@ function handleSearchClear() {
 
 function selectSecondary(primary: StockProductGroup, secondary: StockProductGroup) {
   selectedPrimaryId.value = primary.groupId
-  selectedSecondaryId.value =
-    selectedSecondaryId.value === secondary.groupId ? '' : secondary.groupId
-  if (selectedSecondaryId.value) {
-    confirmSelection()
-  }
+  selectedSecondaryId.value = secondary.groupId
+  confirmSelection()
 }
 
 function openAddCategory() {
@@ -504,30 +497,6 @@ function confirmSelection() {
   display: flex;
   align-items: center;
   gap: 12rpx;
-}
-
-/* 纯 CSS 单选圆点 */
-.radio-ring {
-  width: 34rpx;
-  height: 34rpx;
-  border-radius: 50%;
-  border: 2rpx solid #cbd5e1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  box-sizing: border-box;
-}
-
-.radio-ring.is-checked {
-  border-color: #1f2937;
-}
-
-.radio-core {
-  width: 16rpx;
-  height: 16rpx;
-  border-radius: 50%;
-  background: #1f2937;
 }
 
 /* 空状态 */

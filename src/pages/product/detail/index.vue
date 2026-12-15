@@ -1,0 +1,459 @@
+<template>
+  <view class="detail-page">
+    <view v-if="loading" class="state-box">
+      <text class="state-text">正在加载商品...</text>
+    </view>
+
+    <view v-else-if="errorMessage" class="state-box">
+      <text class="state-title">商品加载失败</text>
+      <text class="state-text">{{ errorMessage }}</text>
+      <view class="retry-button" hover-class="retry-button--hover" @click="loadDetail">
+        <text>重试</text>
+      </view>
+    </view>
+
+    <view v-else-if="item" class="detail-content">
+      <view class="product-header">
+        <view class="product-image">
+          <image v-if="imageUrl" class="product-image-main" :src="imageUrl" mode="aspectFill"
+            @click="previewImage" />
+          <van-icon v-else name="photo-o" size="34px" color="#a1a6ae" />
+        </view>
+        <view class="product-heading">
+          <text class="product-name">{{ item.name }}</text>
+          <text v-if="item.code" class="product-code">编号：{{ item.code }}</text>
+          <view v-if="item.groupName" class="group-tag">
+            <text>{{ item.groupName }}</text>
+          </view>
+        </view>
+        <view class="stock-block">
+          <text class="stock-label">库存</text>
+          <text class="stock-value" :class="{ 'stock-value--low': item.quantity < 5 }">
+            {{ item.quantity }}<text v-if="item.unit" class="stock-unit">{{ item.unit }}</text>
+          </text>
+        </view>
+      </view>
+
+      <view class="section-title">基础信息</view>
+      <view class="info-panel">
+        <van-cell-group :border="false">
+          <van-cell title="商品名称" :border="true" :value="item.name" />
+          <van-cell title="商品编号" :border="true" :value="item.code || '未设置'" />
+          <van-cell title="商品条码" :border="true" :value="item.barcode || '未设置'" />
+          <van-cell title="计量单位" :border="true" :value="item.unit || '未设置'" />
+          <van-cell title="商品规格" :border="false" :value="item.specification || '未设置'" />
+        </van-cell-group>
+      </view>
+
+      <view class="section-title">库存信息</view>
+      <view class="info-panel">
+        <van-cell-group :border="false">
+          <van-cell title="当前库存" :border="true" :value="formatStock(item.quantity, item.unit)" />
+          <van-cell title="最低预警" :border="true"
+            :value="item.lowStockThreshold !== undefined ? formatStock(item.lowStockThreshold, item.unit) : '未设置'" />
+          <van-cell title="最高预警" :border="false"
+            :value="item.highStockThreshold !== undefined ? formatStock(item.highStockThreshold, item.unit) : '未设置'" />
+        </van-cell-group>
+      </view>
+
+      <view class="auxiliary-section">
+        <view class="auxiliary-header" hover-class="auxiliary-header--hover" @click="toggleAuxiliary">
+          <view class="auxiliary-copy">
+            <text class="auxiliary-title">辅助信息</text>
+            <text class="auxiliary-description">
+              {{ showAuxiliary ? '收起存放位置、参考价等信息' : '查看存放位置、参考价等信息' }}
+            </text>
+          </view>
+          <van-icon :name="showAuxiliary ? 'arrow-down' : 'arrow'" size="16px" color="#9ca3af" />
+        </view>
+        <view v-if="showAuxiliary" class="info-panel auxiliary-panel">
+          <van-cell-group :border="false">
+            <van-cell title="存放位置" :border="true" :value="item.location || '未设置'" />
+            <van-cell title="入库参考价" :border="true"
+              :value="item.purchasePrice !== undefined ? `${item.purchasePrice} 元` : '未设置'" />
+            <van-cell title="出库参考价" :border="true"
+              :value="item.salePrice !== undefined ? `${item.salePrice} 元` : '未设置'" />
+            <van-cell title="到期管理" :border="true" :value="item.requiresExpiry ? '已开启' : '未开启'" />
+            <van-cell title="备注" :border="false" :value="item.notes || '无'" />
+          </van-cell-group>
+        </view>
+      </view>
+    </view>
+
+    <view v-if="item" class="footer-bar">
+      <view class="footer-button" hover-class="footer-button--hover" @click="handleStockCorrection">
+        <text>库存校正</text>
+      </view>
+      <view class="footer-button" hover-class="footer-button--hover" @click="handleViewRecords">
+        <text>查看记录</text>
+      </view>
+      <view class="footer-button footer-button--more" hover-class="footer-button--hover" @click="showMoreSheet = true">
+        <van-icon name="ellipsis" size="16px" color="#1f2937" />
+        <text>更多</text>
+      </view>
+    </view>
+
+    <van-action-sheet :show="showMoreSheet" :actions="moreActions" cancel-text="取消" close-on-click-action
+      close-on-click-overlay @select="handleMoreSelect" @close="showMoreSheet = false"
+      @cancel="showMoreSheet = false" />
+  </view>
+</template>
+
+<script setup lang="ts">
+import { onLoad } from '@dcloudio/uni-app'
+import { ref } from 'vue'
+import { useAuthStore } from '@/stores/auth'
+import { listInventory } from '@/services/inventory'
+import { cloudService } from '@/services/CloudService'
+import type { InventoryItem } from '@/types/inventory'
+
+const authStore = useAuthStore()
+const item = ref<InventoryItem | null>(null)
+const imageUrl = ref('')
+const loading = ref(false)
+const errorMessage = ref('')
+const productId = ref('')
+const showAuxiliary = ref(false)
+const showMoreSheet = ref(false)
+
+interface MoreAction {
+  name: string
+  key: 'inbound' | 'outbound' | 'edit' | 'delist'
+}
+
+const moreActions: MoreAction[] = [
+  { name: '入库', key: 'inbound' },
+  { name: '出库', key: 'outbound' },
+  { name: '编辑', key: 'edit' },
+  { name: '下架', key: 'delist' },
+]
+
+onLoad((options) => {
+  productId.value =
+    typeof options?.id === 'string' ? decodeURIComponent(options.id) : ''
+  uni.setNavigationBarTitle({ title: '商品详情' })
+  void loadDetail()
+})
+
+async function loadDetail() {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!authStore.isAuthenticated || !tenantId) {
+    uni.switchTab({ url: '/pages/home/index' })
+    return
+  }
+  if (!productId.value) {
+    errorMessage.value = '商品信息不存在'
+    return
+  }
+
+  loading.value = true
+  errorMessage.value = ''
+  try {
+    const items = await listInventory(tenantId)
+    const found = items.find((entry) => entry._id === productId.value) || null
+    if (!found) {
+      throw new Error('未找到该商品')
+    }
+    item.value = found
+    imageUrl.value = found.imageFileId
+      ? await cloudService.getTempFileURL(found.imageFileId)
+      : ''
+  } catch (error) {
+    item.value = null
+    imageUrl.value = ''
+    errorMessage.value = error instanceof Error ? error.message : '商品加载失败，请重试'
+  } finally {
+    loading.value = false
+  }
+}
+
+function formatStock(quantity: number, unit?: string) {
+  return `${quantity}${unit ? ` ${unit}` : ''}`
+}
+
+function previewImage() {
+  if (imageUrl.value) {
+    uni.previewImage({ urls: [imageUrl.value], current: imageUrl.value })
+  }
+}
+
+function toggleAuxiliary() {
+  showAuxiliary.value = !showAuxiliary.value
+}
+
+function handleStockCorrection() {
+  uni.showToast({ title: '库存校正功能待接入', icon: 'none' })
+}
+
+function handleViewRecords() {
+  uni.showToast({ title: '库存记录功能待接入', icon: 'none' })
+}
+
+function handleMoreSelect(event: { detail?: MoreAction }) {
+  const key = event.detail?.key
+  showMoreSheet.value = false
+  const labels: Record<MoreAction['key'], string> = {
+    inbound: '入库',
+    outbound: '出库',
+    edit: '商品编辑',
+    delist: '商品下架',
+  }
+  if (key) {
+    uni.showToast({ title: `${labels[key]}功能待接入`, icon: 'none' })
+  }
+}
+</script>
+
+<style scoped>
+.detail-page {
+  min-height: 100vh;
+  padding: 24rpx 24rpx calc(168rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  background: #f5f6f8;
+}
+
+.detail-content,
+.state-box {
+  width: 100%;
+}
+
+.product-header {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+  padding: 24rpx;
+  border-radius: 18rpx;
+  background: #ffffff;
+  border: 1rpx solid #ebedf0;
+  box-sizing: border-box;
+}
+
+.product-image {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 16rpx;
+  background: #f3f4f6;
+  border: 1rpx solid #eceef1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.product-image-main {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.product-heading {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.product-name,
+.product-code,
+.stock-label,
+.stock-value,
+.stock-unit,
+.section-title,
+.state-title,
+.state-text {
+  display: block;
+}
+
+.product-name {
+  overflow: hidden;
+  color: #1f2937;
+  font-size: 32rpx;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.product-code {
+  color: #8b929c;
+  font-size: 22rpx;
+}
+
+.group-tag {
+  align-self: flex-start;
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  background: #f3f4f6;
+  color: #6b7280;
+  font-size: 20rpx;
+}
+
+.stock-block {
+  min-width: 120rpx;
+  text-align: right;
+  flex-shrink: 0;
+}
+
+.stock-label {
+  color: #8b929c;
+  font-size: 22rpx;
+}
+
+.stock-value {
+  margin-top: 6rpx;
+  color: #1f2937;
+  font-size: 34rpx;
+  font-weight: 700;
+}
+
+.stock-value--low {
+  color: #c2410c;
+}
+
+.stock-unit {
+  margin-left: 6rpx;
+  color: #6b7280;
+  font-size: 22rpx;
+  font-weight: 500;
+}
+
+.section-title {
+  margin: 28rpx 4rpx 12rpx;
+  color: #1f2937;
+  font-size: 28rpx;
+  font-weight: 700;
+}
+
+.info-panel {
+  overflow: hidden;
+  border-radius: 18rpx;
+  background: #ffffff;
+  border: 1rpx solid #ebedf0;
+}
+
+.auxiliary-section {
+  margin-top: 28rpx;
+  overflow: hidden;
+  border-radius: 18rpx;
+  background: #ffffff;
+  border: 1rpx solid #ebedf0;
+}
+
+.auxiliary-header {
+  min-height: 112rpx;
+  padding: 20rpx 24rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  box-sizing: border-box;
+}
+
+.auxiliary-header--hover {
+  background: #f9fafb;
+}
+
+.auxiliary-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.auxiliary-title {
+  color: #1f2937;
+  font-size: 28rpx;
+  font-weight: 700;
+}
+
+.auxiliary-description {
+  color: #8b929c;
+  font-size: 22rpx;
+}
+
+.auxiliary-panel {
+  border: 0;
+  border-top: 1rpx solid #f2f3f5;
+  border-radius: 0;
+}
+
+.footer-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  height: calc(112rpx + env(safe-area-inset-bottom));
+  padding: 16rpx 24rpx env(safe-area-inset-bottom);
+  background: #ffffff;
+  border-top: 1rpx solid #e9eaec;
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.72fr;
+  gap: 12rpx;
+  box-sizing: border-box;
+}
+
+.footer-button {
+  height: 78rpx;
+  border: 1rpx solid #dfe3e8;
+  border-radius: 12rpx;
+  background: #ffffff;
+  color: #1f2937;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.footer-button--more {
+  gap: 8rpx;
+}
+
+.footer-button--hover {
+  background: #f3f4f6;
+}
+
+.state-box {
+  min-height: 420rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 18rpx;
+  background: #ffffff;
+  border: 1rpx solid #ebedf0;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.state-title {
+  color: #1f2937;
+  font-size: 28rpx;
+  font-weight: 700;
+}
+
+.state-text {
+  margin-top: 10rpx;
+  color: #6b7280;
+  font-size: 23rpx;
+}
+
+.retry-button {
+  height: 64rpx;
+  margin-top: 20rpx;
+  padding: 0 28rpx;
+  border-radius: 12rpx;
+  background: #1f2937;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24rpx;
+}
+
+.retry-button--hover {
+  opacity: 0.9;
+}
+</style>
