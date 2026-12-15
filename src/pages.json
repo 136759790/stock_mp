@@ -87,7 +87,7 @@
     {
       "path": "pages/operations/index",
       "style": {
-        "navigationBarTitleText": "出入库",
+        "navigationBarTitleText": "单据",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8"
@@ -108,6 +108,30 @@
           "van-icon": "/wxcomponents/vant/icon/index",
           "van-popup": "/wxcomponents/vant/popup/index"
         }
+      }
+    },
+    {
+      "path": "pages/stock/outbound/index",
+      "style": {
+        "navigationBarTitleText": "新增出库",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-cell": "/wxcomponents/vant/cell/index",
+          "van-cell-group": "/wxcomponents/vant/cell-group/index",
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/success/index",
+      "style": {
+        "navigationBarTitleText": "操作成功",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
       }
     },
     {
@@ -285,7 +309,7 @@
         "pagePath": "pages/operations/index",
         "iconPath": "static/tabbar/operations.png",
         "selectedIconPath": "static/tabbar/operations-active.png",
-        "text": "出入库"
+        "text": "单据"
       },
       {
         "pagePath": "pages/profile/index",

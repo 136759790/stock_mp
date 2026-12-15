@@ -20,11 +20,53 @@ const GROUP_COLLECTION = "st_groups";
 const OPTION_COLLECTION = "st_stock_options";
 const CONTACT_COLLECTION = "st_contacts";
 const WAREHOUSE_COLLECTION = "st_warehouses";
-const INBOUND_COLLECTION = "st_inbound_records";
+const RECORD_COLLECTION = "st_stock_records";
+const BATCH_COLLECTION = "st_stock_batches";
 const FIXED_STOCK_TYPES = {
   inbound: ["采购入库", "退货入库", "调拨入库", "盘点入库"],
   outbound: ["销售出库", "采购退货", "调拨出库", "盘点出库"],
 };
+
+async function ensureCollection(collectionName) {
+  try {
+    await db.collection(collectionName).limit(1).get();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      !/(collection|集合).*(not exist|not found|不存在|不存在.*collection)|不存在.*(集合|collection)/i.test(
+        message,
+      )
+    ) {
+      throw error;
+    }
+    if (typeof db.createCollection === "function") {
+      try {
+        await db.createCollection(collectionName);
+        return;
+      } catch (createError) {
+        const createMessage =
+          createError instanceof Error
+            ? createError.message
+            : String(createError);
+        if (
+          !/(exist|已存在|already)/i.test(createMessage)
+        ) {
+          throw createError;
+        }
+        return;
+      }
+    }
+    const bootstrap = await db.collection(collectionName).add({
+      data: {
+        __bootstrap: true,
+        createdAt: 0,
+      },
+    });
+    if (bootstrap._id) {
+      await db.collection(collectionName).doc(bootstrap._id).remove();
+    }
+  }
+}
 
 const success = (data, msg = "操作成功") => ({ code: 200, msg, data });
 const failure = (code, msg) => ({ code, msg });
@@ -639,9 +681,66 @@ async function handleInventoryAction(action, event, openid) {
     action !== "listProductGroups" &&
     action !== "listStockOptions" &&
     action !== "listStockContacts" &&
+    action !== "listStockRecords" &&
+    action !== "listStockBatches" &&
     !["admin", "owner", "operator"].includes(member.role)
   ) {
     return failure(403, "当前成员没有库存操作权限");
+  }
+
+  if (action === "listStockRecords") {
+    await ensureCollection(RECORD_COLLECTION);
+    const result = await db
+      .collection(RECORD_COLLECTION)
+      .where({ tenantId })
+      .orderBy("createdAt", "desc")
+      .limit(100)
+      .get();
+    const records = result.data.map((record) => ({
+      recordId: record._id,
+      date: record.date || "",
+      title: record.title || "",
+      supplier: record.supplier || "",
+      warehouse: record.warehouse || "",
+      recorder: record.recorder || "",
+      items: Array.isArray(record.items) ? record.items : [],
+      totalQuantity: Number(record.totalQuantity || 0),
+      type: record.type === "outbound" ? "outbound" : "inbound",
+      status: record.status || "completed",
+      createdAt: Number(record.createdAt || 0),
+    }));
+    return success({ records });
+  }
+
+  if (action === "listStockBatches") {
+    await ensureCollection(BATCH_COLLECTION);
+    const productId =
+      typeof data.productId === "string" ? data.productId.trim() : "";
+    const warehouse =
+      typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    let query = db.collection(BATCH_COLLECTION).where({ tenantId });
+    if (productId) query = query.where({ productId });
+    if (warehouse) query = query.where({ warehouse });
+    const result = await query
+      .orderBy("createdAt", "desc")
+      .limit(100)
+      .get();
+    const batches = result.data.map((batch) => ({
+      batchId: batch._id,
+      productId: batch.productId,
+      productName: batch.productName || "",
+      productCode: batch.productCode || "",
+      batchNo: batch.batchNo || "",
+      warehouse: batch.warehouse || "",
+      expiryDate: batch.expiryDate || "",
+      initialQuantity: Number(batch.initialQuantity || 0),
+      remainingQuantity: Number(batch.remainingQuantity || 0),
+      inboundRecordId: batch.inboundRecordId || "",
+      status: batch.status || "active",
+      createdAt: Number(batch.createdAt || 0),
+      updatedAt: Number(batch.updatedAt || 0),
+    }));
+    return success({ batches });
   }
 
   if (action === "listInventory") {
@@ -1336,6 +1435,9 @@ async function handleInventoryAction(action, event, openid) {
       return failure(400, "请至少添加一个入库商品");
     }
 
+    await ensureCollection(RECORD_COLLECTION);
+    await ensureCollection(BATCH_COLLECTION);
+
     const normalizedItems = [];
     for (const item of items) {
       const productId =
@@ -1344,10 +1446,25 @@ async function handleInventoryAction(action, event, openid) {
       const name = typeof item.name === "string" ? item.name.trim() : "";
       const code = typeof item.code === "string" ? item.code.trim() : "";
       const unit = typeof item.unit === "string" ? item.unit.trim() : "";
+      const batchNo =
+        typeof item.batchNo === "string" ? item.batchNo.trim() : "";
+      const expiryDate =
+        typeof item.expiryDate === "string" ? item.expiryDate.trim() : "";
+      if (expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+        return failure(400, "商品到期日期无效");
+      }
       if (!productId || !name || !Number.isSafeInteger(quantity) || quantity <= 0) {
         return failure(400, "入库商品或数量无效");
       }
-      normalizedItems.push({ productId, name, code, unit, quantity });
+      normalizedItems.push({
+        productId,
+        name,
+        code,
+        unit,
+        quantity,
+        batchNo,
+        expiryDate,
+      });
     }
 
     const transaction = await db.startTransaction();
@@ -1370,6 +1487,11 @@ async function handleInventoryAction(action, event, openid) {
       }
 
       const now = Date.now();
+      for (let index = 0; index < normalizedItems.length; index += 1) {
+        normalizedItems[index].batchNo =
+          normalizedItems[index].batchNo ||
+          `B${String(now).slice(-8)}${String(index + 1).padStart(2, "0")}`;
+      }
       const record = {
         tenantId,
         date,
@@ -1391,9 +1513,34 @@ async function handleInventoryAction(action, event, openid) {
         createdAt: now,
         updatedAt: now,
       };
-      const result = await transaction.collection(INBOUND_COLLECTION).add({
+      const result = await transaction.collection(RECORD_COLLECTION).add({
         data: record,
       });
+      for (let index = 0; index < normalizedItems.length; index += 1) {
+        const entry = normalizedItems[index];
+        const batchNo =
+          entry.batchNo ||
+          `B${String(now).slice(-8)}${String(index + 1).padStart(2, "0")}`;
+        entry.batchNo = batchNo;
+        await transaction.collection(BATCH_COLLECTION).add({
+          data: {
+            tenantId,
+            productId: entry.productId,
+            productName: entry.name,
+            productCode: entry.code,
+            batchNo,
+            warehouse,
+            expiryDate: entry.expiryDate,
+            initialQuantity: entry.quantity,
+            remainingQuantity: entry.quantity,
+            inboundRecordId: result._id,
+            status: "active",
+            createdBy: openid,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
       await transaction.commit();
       return success(
         { record: { _id: result._id, ...record } },
@@ -1404,6 +1551,172 @@ async function handleInventoryAction(action, event, openid) {
         await transaction.rollback();
       } catch (rollbackError) {
         console.error("入库事务回滚失败", rollbackError);
+      }
+      throw error;
+    }
+  }
+
+  if (action === "createOutboundRecord") {
+    const date = typeof data.date === "string" ? data.date.trim() : "";
+    const title = typeof data.title === "string" ? data.title.trim() : "";
+    const supplier =
+      typeof data.supplier === "string" ? data.supplier.trim() : "";
+    const warehouse =
+      typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    const recorder =
+      typeof data.recorder === "string" ? data.recorder.trim() : "";
+    const recorderId =
+      typeof data.recorderId === "string" ? data.recorderId.trim() : "";
+    const notes = typeof data.notes === "string" ? data.notes.trim() : "";
+    const imageFileIds = Array.isArray(data.imageFileIds)
+      ? data.imageFileIds.filter(
+          (fileId) =>
+            typeof fileId === "string" && fileId.startsWith("cloud://"),
+        )
+      : [];
+    const items = Array.isArray(data.items) ? data.items : [];
+
+    if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+      return failure(400, "出库日期无效");
+    }
+    if (!title) {
+      return failure(400, "请选择出库类型");
+    }
+    if (!supplier) {
+      return failure(400, "请选择供应商");
+    }
+    if (!warehouse) {
+      return failure(400, "请选择出货仓库");
+    }
+    if (!recorder) {
+      return failure(400, "请选择记录人");
+    }
+    if (items.length === 0) {
+      return failure(400, "请至少添加一个出库商品");
+    }
+
+    await ensureCollection(RECORD_COLLECTION);
+    await ensureCollection(BATCH_COLLECTION);
+
+    const normalizedItems = [];
+    for (const item of items) {
+      const productId =
+        typeof item.productId === "string" ? item.productId.trim() : "";
+      const quantity = Number(item.quantity);
+      const name = typeof item.name === "string" ? item.name.trim() : "";
+      const code = typeof item.code === "string" ? item.code.trim() : "";
+      const unit = typeof item.unit === "string" ? item.unit.trim() : "";
+      if (!productId || !name || !Number.isSafeInteger(quantity) || quantity <= 0) {
+        return failure(400, "出库商品或数量无效");
+      }
+      normalizedItems.push({ productId, name, code, unit, quantity });
+    }
+
+    const transaction = await db.startTransaction();
+    try {
+      for (const entry of normalizedItems) {
+        const itemResult = await transaction
+          .collection(ITEM_COLLECTION)
+          .where({ _id: entry.productId, tenantId })
+          .limit(1)
+          .get();
+        const existing = itemResult.data[0];
+        if (!existing) {
+          await transaction.rollback();
+          return failure(404, `商品不存在：${entry.name}`);
+        }
+        const quantity = existing.quantity - entry.quantity;
+        if (quantity < 0) {
+          await transaction.rollback();
+          return failure(409, `库存不足：${entry.name}`);
+        }
+
+        const batchResult = await transaction
+          .collection(BATCH_COLLECTION)
+          .where({
+            tenantId,
+            productId: entry.productId,
+            warehouse,
+            status: "active",
+            remainingQuantity: _.gt(0),
+          })
+          .limit(100)
+          .get();
+        const batches = (batchResult.data || []).sort((a, b) => {
+          const expiryA = a.expiryDate || "9999-12-31";
+          const expiryB = b.expiryDate || "9999-12-31";
+          if (expiryA !== expiryB) return expiryA.localeCompare(expiryB);
+          return Number(a.createdAt || 0) - Number(b.createdAt || 0);
+        });
+
+        let required = entry.quantity;
+        const allocations = [];
+        for (const batch of batches) {
+          if (required <= 0) break;
+          const available = Number(batch.remainingQuantity || 0);
+          const allocated = Math.min(required, available);
+          if (allocated <= 0) continue;
+          const remainingQuantity = available - allocated;
+          await transaction.collection(BATCH_COLLECTION).doc(batch._id).update({
+            data: {
+              remainingQuantity,
+              status: remainingQuantity === 0 ? "depleted" : "active",
+              updatedAt: Date.now(),
+            },
+          });
+          allocations.push({
+            batchId: batch._id,
+            batchNo: batch.batchNo || "",
+            quantity: allocated,
+          });
+          required -= allocated;
+        }
+        if (required > 0) {
+          await transaction.rollback();
+          return failure(409, `可扣减批次库存不足：${entry.name}`);
+        }
+        entry.batchAllocations = allocations;
+
+        await transaction.collection(ITEM_COLLECTION).doc(existing._id).update({
+          data: { quantity, updatedAt: Date.now() },
+        });
+      }
+
+      const now = Date.now();
+      const record = {
+        tenantId,
+        date,
+        title,
+        supplier,
+        warehouse,
+        recorder,
+        recorderId,
+        items: normalizedItems,
+        totalQuantity: normalizedItems.reduce(
+          (total, entry) => total + entry.quantity,
+          0,
+        ),
+        imageFileIds,
+        notes,
+        type: "outbound",
+        status: "completed",
+        createdBy: openid,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const result = await transaction.collection(RECORD_COLLECTION).add({
+        data: record,
+      });
+      await transaction.commit();
+      return success(
+        { record: { _id: result._id, ...record } },
+        "出库保存成功",
+      );
+    } catch (error) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error("出库事务回滚失败", rollbackError);
       }
       throw error;
     }
@@ -1516,6 +1829,9 @@ exports.main = async (event = {}) => {
       case "listStockContacts":
       case "createStockContact":
       case "createInboundRecord":
+      case "createOutboundRecord":
+      case "listStockRecords":
+      case "listStockBatches":
       case "updateInventoryItemImage":
       case "adjustInventoryItem":
         return await handleInventoryAction(action, event, openid);

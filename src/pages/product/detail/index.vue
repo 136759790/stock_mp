@@ -199,6 +199,14 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
     delist: '商品下架',
   }
   if (key) {
+    if (key === 'inbound') {
+      uni.navigateTo({ url: '/pages/stock/inbound/index' })
+      return
+    }
+    if (key === 'outbound') {
+      uni.navigateTo({ url: '/pages/stock/outbound/index' })
+      return
+    }
     uni.showToast({ title: `${labels[key]}功能待接入`, icon: 'none' })
   }
 }

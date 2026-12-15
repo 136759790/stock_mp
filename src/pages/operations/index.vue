@@ -1,119 +1,206 @@
 <template>
   <view class="page">
-    <text class="page-title">出入库</text>
-    <text class="page-subtitle">库存变动记录入口</text>
-
-    <view class="operation-card">
-      <view class="operation-row">
-        <view>
-          <text class="operation-title">入库</text>
-          <text class="operation-description">登记物品、批次和存放位置</text>
-        </view>
-        <text class="status">待接入</text>
-      </view>
-      <view class="divider" />
-      <view class="operation-row">
-        <view>
-          <text class="operation-title">出库</text>
-          <text class="operation-description">选择批次和库位，登记出库数量</text>
-        </view>
-        <text class="status">待接入</text>
+    <view class="filter-tabs">
+      <view
+        v-for="tab in tabs"
+        :key="tab.key"
+        class="filter-tab"
+        :class="{ active: activeTab === tab.key }"
+        @click="activeTab = tab.key"
+      >
+        {{ tab.label }}
       </view>
     </view>
 
-    <view class="section-heading">
-      <text class="section-title">单据记录</text>
+    <view v-if="loading" class="state-card">
+      <text>加载中...</text>
     </view>
-    <view class="empty-card">
-      <text class="empty-title">出入库单据功能待接入</text>
-      <text class="empty-description">功能上线后，可在此查看单据状态和操作记录。</text>
+    <view v-else-if="filteredRecords.length === 0" class="state-card">
+      <text class="empty-title">暂无出入库单据</text>
+      <text class="empty-description">新建入库或出库后，单据会显示在这里</text>
+    </view>
+    <view v-else class="record-list">
+      <view v-for="record in filteredRecords" :key="record.recordId" class="record-card">
+        <view class="record-header">
+          <view class="record-title-row">
+            <text class="record-kind" :class="record.type">{{ record.type === 'inbound' ? '入库' : '出库' }}</text>
+            <text class="record-title">{{ record.title }}</text>
+          </view>
+          <text class="record-date">{{ record.date }}</text>
+        </view>
+        <view class="record-body">
+          <text class="record-line">仓库：{{ record.warehouse || '未设置' }}</text>
+          <text v-if="record.supplier" class="record-line">供应商：{{ record.supplier }}</text>
+          <text class="record-line">商品：{{ record.items.length }} 种，共 {{ record.totalQuantity }} 件</text>
+        </view>
+      </view>
     </view>
   </view>
 </template>
 
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
+import { useAuthStore } from '@/stores/auth'
+import { listStockRecords, type StockRecord } from '@/services/stock'
+
+type RecordTab = 'all' | 'inbound' | 'outbound'
+
+const authStore = useAuthStore()
+const loading = ref(false)
+const activeTab = ref<RecordTab>('all')
+const records = ref<StockRecord[]>([])
+const tabs: { key: RecordTab; label: string }[] = [
+  { key: 'all', label: '全部' },
+  { key: 'inbound', label: '入库' },
+  { key: 'outbound', label: '出库' },
+]
+
+const filteredRecords = computed(() =>
+  activeTab.value === 'all'
+    ? records.value
+    : records.value.filter((record) => record.type === activeTab.value),
+)
+
+onShow(() => {
+  void loadRecords()
+})
+
+async function loadRecords() {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  loading.value = true
+  try {
+    const result = await listStockRecords(tenantId)
+    records.value = result.records
+  } catch (error) {
+    uni.showToast({ title: error instanceof Error ? error.message : '加载单据失败', icon: 'none' })
+  } finally {
+    loading.value = false
+  }
+}
+</script>
+
 <style scoped>
 .page {
   min-height: 100vh;
-  padding: 36rpx 32rpx;
+  padding: 24rpx;
+  background: #f5f6f8;
   box-sizing: border-box;
 }
-
-.page-title,
-.page-subtitle,
-.operation-title,
-.operation-description,
-.section-title,
+.filter-tabs {
+  display: flex;
+  margin-bottom: 20rpx;
+  padding: 6rpx;
+  border-radius: 14rpx;
+  background: #e9ecf0;
+}
+.filter-tab {
+  flex: 1;
+  height: 68rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10rpx;
+  color: #6b7280;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+.filter-tab.active {
+  background: #fff;
+  color: #1f2937;
+  box-shadow: 0 2rpx 8rpx rgba(31,41,55,.08);
+}
+.state-card {
+  min-height: 260rpx;
+  border: 1rpx solid #ebedf0;
+  border-radius: 18rpx;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #8b929c;
+  font-size: 26rpx;
+}
 .empty-title,
 .empty-description {
   display: block;
 }
-
-.page-title {
-  font-size: 40rpx;
-  font-weight: 700;
-}
-
-.page-subtitle {
-  margin-top: 10rpx;
-  color: #8a9099;
-  font-size: 24rpx;
-}
-
-.operation-card,
-.empty-card {
-  margin-top: 28rpx;
-  padding: 24rpx;
-  border-radius: 20rpx;
-  background: #fff;
-}
-
-.operation-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 100rpx;
-}
-
-.operation-title {
+.empty-title {
+  color: #6b7280;
   font-size: 28rpx;
   font-weight: 600;
 }
-
-.operation-description,
 .empty-description {
-  margin-top: 8rpx;
-  color: #8a9099;
-  font-size: 22rpx;
+  margin-top: 10rpx;
+  color: #9ca3af;
+  font-size: 24rpx;
 }
-
-.status {
-  color: #969ba3;
-  font-size: 22rpx;
-}
-
-.divider {
-  height: 1rpx;
-  background: #f1f2f4;
-}
-
-.section-heading {
-  margin: 36rpx 4rpx 0;
-}
-
-.section-title {
-  font-size: 30rpx;
-  font-weight: 650;
-}
-
-.empty-card {
+.record-list {
   display: flex;
-  min-height: 180rpx;
   flex-direction: column;
-  justify-content: center;
+  gap: 16rpx;
 }
-
-.empty-title {
+.record-card {
+  padding: 24rpx;
+  border: 1rpx solid #ebedf0;
+  border-radius: 20rpx;
+  background: #fff;
+}
+.record-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding-bottom: 18rpx;
+  border-bottom: 1rpx solid #f0f1f3;
+}
+.record-title-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12rpx;
+}
+.record-kind {
+  flex-shrink: 0;
+  padding: 6rpx 12rpx;
+  border-radius: 8rpx;
   font-size: 26rpx;
   font-weight: 600;
+}
+.record-kind.inbound {
+  background: #e7f7f4;
+  color: #0d9488;
+}
+.record-kind.outbound {
+  background: #edf5ff;
+  color: #1684fc;
+}
+.record-title,
+.record-date {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.record-title {
+  color: #1f2937;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+.record-date {
+  flex-shrink: 0;
+  color: #8b929c;
+  font-size: 22rpx;
+}
+.record-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+  padding-top: 16rpx;
+}
+.record-line {
+  color: #6b7280;
+  font-size: 24rpx;
 }
 </style>

@@ -263,7 +263,7 @@ function handleStockIn() {
 }
 
 function handleStockOut() {
-  uni.switchTab({ url: '/pages/operations/index' })
+  uni.navigateTo({ url: '/pages/stock/outbound/index' })
 }
 
 function handleCheck() {

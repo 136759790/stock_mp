@@ -267,6 +267,8 @@ export interface InboundRecordItem {
   code?: string
   unit?: string
   quantity: number
+  batchNo?: string
+  expiryDate?: string
 }
 
 export function createInboundRecord(
@@ -284,4 +286,64 @@ export function createInboundRecord(
   },
 ): Promise<{ record: Record<string, unknown> }> {
   return callStock('createInboundRecord', record, tenantId)
+}
+
+export function createOutboundRecord(
+  tenantId: string,
+  record: {
+    date: string
+    title: string
+    supplier: string
+    warehouse: string
+    recorder: string
+    recorderId: string
+    items: InboundRecordItem[]
+    imageFileIds: string[]
+    notes: string
+  },
+): Promise<{ record: Record<string, unknown> }> {
+  return callStock('createOutboundRecord', record, tenantId)
+}
+
+export interface StockRecord {
+  recordId: string
+  date: string
+  title: string
+  supplier: string
+  warehouse: string
+  recorder: string
+  items: InboundRecordItem[]
+  totalQuantity: number
+  type: 'inbound' | 'outbound'
+  status: string
+  createdAt: number
+}
+
+export function listStockRecords(
+  tenantId: string,
+): Promise<{ records: StockRecord[] }> {
+  return callStock('listStockRecords', {}, tenantId)
+}
+
+export interface StockBatch {
+  batchId: string
+  productId: string
+  productName: string
+  productCode: string
+  batchNo: string
+  warehouse: string
+  expiryDate: string
+  initialQuantity: number
+  remainingQuantity: number
+  inboundRecordId: string
+  status: 'active' | 'depleted'
+  createdAt: number
+  updatedAt: number
+}
+
+export function listStockBatches(
+  tenantId: string,
+  filters?: { productId?: string; warehouse?: string },
+): Promise<{ batches: StockBatch[] }> {
+  return callStock('listStockBatches', filters || {}, tenantId)
 }

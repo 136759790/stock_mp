@@ -1,0 +1,360 @@
+<template>
+  <view class="outbound-page">
+    <view class="section-title">出库信息</view>
+    <view class="panel-card">
+      <van-cell-group :border="false">
+        <picker mode="date" :value="date" @change="handleDateChange">
+          <van-cell title="出库日期" :border="true" :value="date" is-link />
+        </picker>
+        <van-cell title="出库类型" :border="true" :value="titleName" is-link
+          @click="openOption('outboundType')" />
+        <van-cell title="供应商" :border="true" :value="supplierName || '请选择供应商'" is-link
+          @click="openOption('supplier')" />
+        <van-cell title="出货仓库" :border="true" :value="warehouseName || '请选择出货仓库'" is-link
+          @click="openOption('warehouse')" />
+        <van-cell title="记录人" :border="false" :value="recorderName" is-link
+          @click="openOption('recorder')" />
+      </van-cell-group>
+    </view>
+
+    <view class="detail-heading">
+      <text class="section-title">货物明细</text>
+      <text class="detail-count">{{ goods.length }} 种商品</text>
+    </view>
+    <view class="panel-card">
+      <view class="detail-actions">
+        <view class="detail-action" hover-class="detail-action--hover" @click="scanAdd">
+          <van-icon name="scan" size="18px" color="#1f2937" />
+          <text>扫码添加</text>
+        </view>
+        <view class="detail-action" hover-class="detail-action--hover" @click="openProductSelect">
+          <van-icon name="plus" size="18px" color="#1f2937" />
+          <text>手动添加</text>
+        </view>
+      </view>
+
+      <view v-if="goods.length === 0" class="goods-empty">
+        <text class="goods-empty-title">暂未添加商品</text>
+        <text class="goods-empty-desc">可扫码添加，或手动选择商品</text>
+      </view>
+      <view v-else class="goods-list">
+        <view v-for="(goodsItem, index) in goods" :key="goodsItem.productId"
+          class="goods-row" :class="{ 'has-divider': index < goods.length - 1 }">
+          <view class="goods-main">
+            <text class="goods-name">{{ goodsItem.name }}</text>
+            <text class="goods-code">编号：{{ goodsItem.code || '未设置' }}</text>
+          </view>
+          <view class="goods-stepper">
+            <view class="goods-step-btn" @click="decreaseGoods(index)">−</view>
+            <text class="goods-step-value">{{ goodsItem.quantity }}</text>
+            <view class="goods-step-btn goods-step-btn--add" @click="increaseGoods(index)">＋</view>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <view class="section-title">凭证与备注</view>
+    <view class="panel-card">
+      <view class="image-section">
+        <text class="field-label">图片凭证</text>
+        <view class="image-grid">
+          <view v-for="(url, index) in evidenceUrls" :key="url" class="evidence-item">
+            <image class="evidence-image" :src="url" mode="aspectFill" @click="previewEvidence(index)" />
+            <view class="evidence-remove" @click="removeEvidence(index)">×</view>
+          </view>
+          <view v-if="evidenceUrls.length < 9" class="evidence-add" hover-class="evidence-add--hover"
+            @click="chooseEvidence">
+            <van-icon name="photograph" size="22px" color="#6b7280" />
+            <text>上传</text>
+          </view>
+        </view>
+      </view>
+      <van-cell-group :border="false">
+        <van-field label="备注信息" type="textarea" :border="false" :value="notes" maxlength="500" autosize
+          placeholder="请输入备注信息（选填）" @change="handleNotesChange" />
+      </van-cell-group>
+    </view>
+
+    <view class="footer-bar">
+      <view class="footer-summary">
+        <text class="footer-summary-title">合计 {{ totalQuantity }}</text>
+        <text class="footer-summary-sub">{{ goods.length }} 种商品</text>
+      </view>
+      <view class="save-button" :class="{ 'is-disabled': saving }" hover-class="save-button--hover" @click="save">
+        <text>{{ saving ? '保存中...' : '保存出库' }}</text>
+      </view>
+    </view>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { onLoad, onUnload } from '@dcloudio/uni-app'
+import { useAuthStore } from '@/stores/auth'
+import {
+  createOutboundRecord,
+  listStockContacts,
+  listStockOptions,
+  type InboundRecordItem,
+} from '@/services/stock'
+import { listInventory } from '@/services/inventory'
+import { cloudService } from '@/services/CloudService'
+
+const OPTION_EVENT = 'stock:option-selected'
+const PRODUCTS_EVENT = 'stock:products-selected'
+const authStore = useAuthStore()
+const date = ref(formatToday())
+const titleName = ref('销售出库')
+const supplierName = ref('')
+const warehouseName = ref('')
+const recorderName = ref(authStore.profileName || '微信用户')
+const recorderId = ref(authStore.user?.userId || '')
+const goods = ref<InboundRecordItem[]>([])
+const evidenceUrls = ref<string[]>([])
+const evidenceFileIds = ref<string[]>([])
+const notes = ref('')
+const saving = ref(false)
+
+const totalQuantity = computed(() =>
+  goods.value.reduce((total, item) => total + item.quantity, 0),
+)
+
+onLoad(() => {
+  uni.$on(OPTION_EVENT, handleOptionSelected)
+  uni.$on(PRODUCTS_EVENT, handleProductsSelected)
+  void loadDefaultOptions()
+})
+
+onUnload(() => {
+  uni.$off(OPTION_EVENT, handleOptionSelected)
+  uni.$off(PRODUCTS_EVENT, handleProductsSelected)
+})
+
+function formatToday() {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+async function loadDefaultOptions() {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  try {
+    const [suppliers, warehouses] = await Promise.all([
+      listStockContacts(tenantId, 'supplier'),
+      listStockOptions(tenantId, 'warehouse'),
+    ])
+    if (!supplierName.value && suppliers.contacts.length) {
+      supplierName.value = suppliers.contacts[0].name
+    }
+    if (!warehouseName.value && warehouses.options.length) {
+      warehouseName.value = warehouses.options[0].name
+    }
+  } catch (error) {
+    console.error('加载出库默认选项失败', error)
+  }
+}
+
+function handleDateChange(event: { detail?: { value?: string } }) {
+  date.value = event.detail?.value || date.value
+}
+
+function openOption(mode: 'supplier' | 'warehouse' | 'recorder' | 'outboundType') {
+  uni.navigateTo({ url: `/pages/stock/option-select/index?mode=${mode}` })
+}
+
+function handleOptionSelected(payload: {
+  mode?: 'supplier' | 'warehouse' | 'recorder' | 'outboundType'
+  name?: string
+  recorderId?: string
+}) {
+  if (!payload.name) return
+  if (payload.mode === 'outboundType') titleName.value = payload.name
+  if (payload.mode === 'supplier') supplierName.value = payload.name
+  if (payload.mode === 'warehouse') warehouseName.value = payload.name
+  if (payload.mode === 'recorder') {
+    recorderName.value = payload.name
+    recorderId.value = payload.recorderId || ''
+  }
+}
+
+function openProductSelect() {
+  uni.navigateTo({
+    url: `/pages/stock/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}`,
+  })
+}
+
+function handleProductsSelected(items: InboundRecordItem[]) {
+  goods.value = items.map((item) => ({ ...item }))
+}
+
+function increaseGoods(index: number) {
+  goods.value[index].quantity += 1
+}
+
+function decreaseGoods(index: number) {
+  if (goods.value[index].quantity <= 1) goods.value.splice(index, 1)
+  else goods.value[index].quantity -= 1
+}
+
+async function scanAdd() {
+  uni.scanCode({
+    onlyFromCamera: false,
+    scanType: ['barCode', 'qrCode'],
+    success: async (result) => {
+      const barcode = result.result.trim()
+      const tenantId = authStore.currentTenant?.tenantId
+      if (!tenantId) return
+      try {
+        const items = await listInventory(tenantId)
+        const found = items.find((item) => item.barcode === barcode || item.code === barcode)
+        if (!found) {
+          uni.showToast({ title: '未找到该商品条码', icon: 'none' })
+          return
+        }
+        const existing = goods.value.find((item) => item.productId === found._id)
+        if (existing) existing.quantity += 1
+        else goods.value.push({
+          productId: found._id,
+          name: found.name,
+          code: found.code,
+          unit: found.unit,
+          quantity: 1,
+        })
+      } catch (error) {
+        uni.showToast({ title: error instanceof Error ? error.message : '扫码添加失败', icon: 'none' })
+      }
+    },
+  })
+}
+
+function handleNotesChange(event: { detail?: string | { value?: string } }) {
+  notes.value = typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
+}
+
+function chooseEvidence() {
+  uni.chooseImage({
+    count: 9 - evidenceUrls.value.length,
+    sizeType: ['compressed'],
+    sourceType: ['album', 'camera'],
+    success: (result) => evidenceUrls.value.push(...result.tempFilePaths),
+  })
+}
+
+function previewEvidence(index: number) {
+  uni.previewImage({ urls: evidenceUrls.value, current: evidenceUrls.value[index] })
+}
+
+function removeEvidence(index: number) {
+  evidenceUrls.value.splice(index, 1)
+  evidenceFileIds.value.splice(index, 1)
+}
+
+async function save() {
+  if (saving.value) return
+  if (!supplierName.value) {
+    uni.showToast({ title: '请选择供应商', icon: 'none' })
+    return
+  }
+  if (!warehouseName.value) {
+    uni.showToast({ title: '请选择出货仓库', icon: 'none' })
+    return
+  }
+  if (goods.value.length === 0) {
+    uni.showToast({ title: '请至少添加一个商品', icon: 'none' })
+    return
+  }
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+
+  saving.value = true
+  try {
+    evidenceFileIds.value = []
+    for (let index = 0; index < evidenceUrls.value.length; index += 1) {
+      const fileUrl = evidenceUrls.value[index]
+      if (fileUrl.startsWith('cloud://')) {
+        evidenceFileIds.value.push(fileUrl)
+        continue
+      }
+      const fileId = await cloudService.uploadFile(
+        `st/outbound/${tenantId}/${Date.now()}_${index}.png`,
+        fileUrl,
+      )
+      evidenceFileIds.value.push(fileId)
+    }
+    const result = await createOutboundRecord(tenantId, {
+      date: date.value,
+      title: titleName.value,
+      supplier: supplierName.value,
+      warehouse: warehouseName.value,
+      recorder: recorderName.value,
+      recorderId: recorderId.value,
+      items: goods.value.map((item) => ({ ...item })),
+      imageFileIds: evidenceFileIds.value,
+      notes: notes.value,
+    })
+    const record = result.record as Record<string, unknown>
+    const recordId = typeof record._id === 'string' ? record._id : ''
+    const successParams = [
+      ['type', 'outbound'],
+      ['recordId', recordId],
+      ['title', titleName.value],
+      ['date', date.value],
+      ['warehouse', warehouseName.value],
+      ['supplier', supplierName.value],
+      ['count', String(goods.value.length)],
+      ['total', String(goods.value.reduce((total, item) => total + item.quantity, 0))],
+    ].map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')
+    uni.reLaunch({ url: `/pages/stock/success/index?${successParams}` })
+  } catch (error) {
+    uni.showToast({ title: error instanceof Error ? error.message : '保存失败', icon: 'none' })
+  } finally {
+    saving.value = false
+  }
+}
+</script>
+
+<style scoped>
+.outbound-page {
+  min-height: 100vh;
+  padding: 24rpx 24rpx calc(168rpx + env(safe-area-inset-bottom));
+  background: #f5f6f8;
+  box-sizing: border-box;
+}
+.section-title { display: block; margin: 0 4rpx 12rpx; color: #1f2937; font-size: 28rpx; font-weight: 700; }
+.panel-card { overflow: hidden; margin-bottom: 20rpx; border: 1rpx solid #ebedf0; border-radius: 18rpx; background: #fff; }
+.detail-heading { display: flex; align-items: center; justify-content: space-between; margin-top: 8rpx; }
+.detail-heading .section-title { margin-bottom: 12rpx; }
+.detail-count { margin: 0 4rpx 12rpx; color: #8b929c; font-size: 22rpx; }
+.detail-actions { display: grid; grid-template-columns: 1fr 1fr; border-bottom: 1rpx solid #f0f1f3; }
+.detail-action { height: 96rpx; display: flex; align-items: center; justify-content: center; gap: 10rpx; color: #1f2937; font-size: 26rpx; font-weight: 600; box-sizing: border-box; }
+.detail-action:first-child { border-right: 1rpx solid #f0f1f3; }
+.detail-action--hover { background: #f9fafb; }
+.goods-empty { min-height: 180rpx; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.goods-empty-title { color: #6b7280; font-size: 26rpx; font-weight: 600; }
+.goods-empty-desc { margin-top: 8rpx; color: #9ca3af; font-size: 22rpx; }
+.goods-list { padding: 0 24rpx; }
+.goods-row { min-height: 112rpx; display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
+.goods-row.has-divider { border-bottom: 1rpx solid #f0f1f3; }
+.goods-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
+.goods-name { overflow: hidden; color: #1f2937; font-size: 27rpx; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.goods-code { color: #8b929c; font-size: 21rpx; }
+.goods-stepper { display: flex; align-items: center; flex-shrink: 0; }
+.goods-step-btn { width: 50rpx; height: 50rpx; border: 1rpx solid #dfe3e8; display: flex; align-items: center; justify-content: center; color: #374151; font-size: 28rpx; box-sizing: border-box; }
+.goods-step-value { min-width: 58rpx; height: 50rpx; border-top: 1rpx solid #dfe3e8; border-bottom: 1rpx solid #dfe3e8; display: flex; align-items: center; justify-content: center; color: #1f2937; font-size: 23rpx; box-sizing: border-box; }
+.goods-step-btn--add { border-radius: 0 8rpx 8rpx 0; background: #1f2937; border-color: #1f2937; color: #fff; }
+.image-section { padding: 20rpx 24rpx; border-bottom: 1rpx solid #f0f1f3; }
+.field-label { display: block; margin-bottom: 14rpx; color: #1f2937; font-size: 26rpx; font-weight: 600; }
+.image-grid { display: flex; flex-wrap: wrap; gap: 12rpx; }
+.evidence-item, .evidence-add { position: relative; width: 128rpx; height: 128rpx; border-radius: 12rpx; overflow: hidden; box-sizing: border-box; }
+.evidence-image { width: 100%; height: 100%; display: block; }
+.evidence-remove { position: absolute; right: 6rpx; top: 6rpx; width: 36rpx; height: 36rpx; border-radius: 10rpx; background: rgba(31,41,55,.82); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 24rpx; line-height: 1; }
+.evidence-add { border: 1rpx dashed #cbd1d8; background: #f8f9fa; color: #6b7280; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6rpx; font-size: 21rpx; }
+.evidence-add--hover { background: #f1f3f5; }
+.footer-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; height: calc(112rpx + env(safe-area-inset-bottom)); padding: 16rpx 24rpx env(safe-area-inset-bottom); background: #fff; border-top: 1rpx solid #e9eaec; display: flex; align-items: center; gap: 20rpx; box-sizing: border-box; }
+.footer-summary { flex: 1; display: flex; flex-direction: column; gap: 4rpx; }
+.footer-summary-title { color: #1f2937; font-size: 26rpx; font-weight: 700; }
+.footer-summary-sub { color: #8b929c; font-size: 22rpx; }
+.save-button { width: 220rpx; height: 78rpx; border-radius: 12rpx; background: #1f2937; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 26rpx; font-weight: 700; }
+.save-button--hover { opacity: .9; }
+.save-button.is-disabled { opacity: .6; }
+</style>

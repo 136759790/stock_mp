@@ -1,25 +1,33 @@
 <template>
   <view class="inbound-page">
-    <view class="section-title">入库信息</view>
+    <!-- 入库信息 -->
+    <view class="section-header">
+      <text class="section-title">入库信息</text>
+      <text class="section-hint">点击项可修改</text>
+    </view>
     <view class="panel-card">
       <van-cell-group :border="false">
         <picker mode="date" :value="date" @change="handleDateChange">
-          <van-cell title="入库日期" :border="true" :value="date" is-link />
+          <van-cell title="入库日期" :border="true" :value="date" value-class="cell-value--filled" is-link />
         </picker>
-        <van-cell title="入库类型" :border="true" :value="titleName || '请选择入库类型'" is-link
+        <van-cell title="入库类型" :border="true" :value="titleName || '请选择入库类型'"
+          :value-class="titleName ? 'cell-value--filled' : 'cell-value--placeholder'" is-link
           @click="openOption('inboundType')" />
-        <van-cell title="供应商" :border="true" :value="supplierName || '请选择供应商'" is-link
+        <van-cell title="供应商" :border="true" :value="supplierName || '请选择供应商'"
+          :value-class="supplierName ? 'cell-value--filled' : 'cell-value--placeholder'" is-link
           @click="openOption('supplier')" />
-        <van-cell title="存储仓库" :border="true" :value="warehouseName || '请选择存储仓库'" is-link
+        <van-cell title="存储仓库" :border="true" :value="warehouseName || '请选择存储仓库'"
+          :value-class="warehouseName ? 'cell-value--filled' : 'cell-value--placeholder'" is-link
           @click="openOption('warehouse')" />
-        <van-cell title="记录人" :border="false" :value="recorderName" is-link
+        <van-cell title="记录人" :border="false" :value="recorderName" value-class="cell-value--filled" is-link
           @click="openOption('recorder')" />
       </van-cell-group>
     </view>
 
-    <view class="detail-heading">
+    <!-- 货物明细 -->
+    <view class="section-header">
       <text class="section-title">货物明细</text>
-      <text class="detail-count">{{ goods.length }} 种商品</text>
+      <text class="section-hint">{{ goods.length }} 种商品</text>
     </view>
     <view class="panel-card">
       <view class="detail-actions">
@@ -28,63 +36,85 @@
           <text>扫码添加</text>
         </view>
         <view class="detail-action" hover-class="detail-action--hover" @click="openProductSelect">
-          <van-icon name="plus" size="18px" color="#1f2937" />
+          <text class="action-plus">＋</text>
           <text>手动添加</text>
         </view>
       </view>
 
       <view v-if="goods.length === 0" class="goods-empty">
+        <text class="empty-mark">∅</text>
         <text class="goods-empty-title">暂未添加商品</text>
-        <text class="goods-empty-desc">可扫码添加，或手动选择商品</text>
+        <text class="goods-empty-desc">可扫码添加，或点击上方“手动添加”</text>
       </view>
+
       <view v-else class="goods-list">
-        <view v-for="(goodsItem, index) in goods" :key="goodsItem.productId"
-          class="goods-row" :class="{ 'has-divider': index < goods.length - 1 }">
+        <view v-for="(goodsItem, index) in goods" :key="goodsItem.productId" class="goods-row"
+          :class="{ 'has-divider': index < goods.length - 1 }">
           <view class="goods-main">
-            <text class="goods-name">{{ goodsItem.name }}</text>
+            <view class="goods-title-line">
+              <text class="goods-name">{{ goodsItem.name }}</text>
+              <text v-if="goodsItem.unit" class="goods-unit">/{{ goodsItem.unit }}</text>
+            </view>
             <text class="goods-code">编号：{{ goodsItem.code || '未设置' }}</text>
           </view>
+
           <view class="goods-stepper">
-            <view class="goods-step-btn" @click="decreaseGoods(index)">−</view>
+            <view class="goods-step-btn" hover-class="goods-step-btn--hover" @click="decreaseGoods(index)">
+              <text>−</text>
+            </view>
             <text class="goods-step-value">{{ goodsItem.quantity }}</text>
-            <view class="goods-step-btn goods-step-btn--add" @click="increaseGoods(index)">＋</view>
+            <view class="goods-step-btn goods-step-btn--add" hover-class="goods-step-btn--add-hover"
+              @click="increaseGoods(index)">
+              <text>＋</text>
+            </view>
           </view>
         </view>
       </view>
     </view>
 
-    <view class="section-title">凭证与备注</view>
+    <!-- 凭证与备注 -->
+    <view class="section-header">
+      <text class="section-title">凭证与备注</text>
+      <text class="section-hint">最多 9 张</text>
+    </view>
     <view class="panel-card">
       <view class="image-section">
-        <text class="field-label">图片凭证</text>
+        <view class="image-header">
+          <text class="field-label">图片凭证</text>
+          <text class="image-counter">{{ evidenceUrls.length }}/9</text>
+        </view>
         <view class="image-grid">
           <view v-for="(url, index) in evidenceUrls" :key="url" class="evidence-item">
             <image class="evidence-image" :src="url" mode="aspectFill" @click="previewEvidence(index)" />
-            <view class="evidence-remove" @click="removeEvidence(index)">×</view>
+            <view class="evidence-remove" hover-class="evidence-remove--hover" @click.stop="removeEvidence(index)">
+              <text class="remove-mark">×</text>
+            </view>
           </view>
+
           <view v-if="evidenceUrls.length < 9" class="evidence-add" hover-class="evidence-add--hover"
             @click="chooseEvidence">
-            <van-icon name="photograph" size="22px" color="#6b7280" />
-            <text>上传</text>
+            <text class="add-photo-plus">＋</text>
+            <text class="add-photo-text">上传</text>
           </view>
         </view>
       </view>
+
       <van-cell-group :border="false">
         <van-field label="备注信息" type="textarea" :border="false" :value="notes" maxlength="500" autosize
           placeholder="请输入备注信息（选填）" @change="handleNotesChange" />
       </van-cell-group>
     </view>
 
+    <!-- 底部汇总与保存栏 -->
     <view class="footer-bar">
       <view class="footer-summary">
-        <text class="footer-summary-title">合计 {{ totalQuantity }}</text>
-        <text class="footer-summary-sub">{{ goods.length }} 种商品</text>
+        <text class="footer-summary-title">合计数量 {{ totalQuantity }}</text>
+        <text class="footer-summary-sub">共 {{ goods.length }} 种商品</text>
       </view>
       <view class="save-button" :class="{ 'is-disabled': saving }" hover-class="save-button--hover" @click="save">
         <text>{{ saving ? '保存中...' : '保存入库' }}</text>
       </view>
     </view>
-
   </view>
 </template>
 
@@ -93,6 +123,7 @@ import { computed, ref } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
 import { createInboundRecord, type InboundRecordItem } from '@/services/stock'
+import { listStockContacts, listStockOptions } from '@/services/stock'
 import { listInventory } from '@/services/inventory'
 import { cloudService } from '@/services/CloudService'
 
@@ -119,12 +150,32 @@ const totalQuantity = computed(() =>
 onLoad(() => {
   uni.$on(OPTION_EVENT, handleOptionSelected)
   uni.$on(PRODUCTS_EVENT, handleProductsSelected)
+  void loadDefaultOptions()
 })
 
 onUnload(() => {
   uni.$off(OPTION_EVENT, handleOptionSelected)
   uni.$off(PRODUCTS_EVENT, handleProductsSelected)
 })
+
+async function loadDefaultOptions() {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  try {
+    const [suppliers, warehouses] = await Promise.all([
+      listStockContacts(tenantId, 'supplier'),
+      listStockOptions(tenantId, 'warehouse'),
+    ])
+    if (!supplierName.value && suppliers.contacts.length) {
+      supplierName.value = suppliers.contacts[0].name
+    }
+    if (!warehouseName.value && warehouses.options.length) {
+      warehouseName.value = warehouses.options[0].name
+    }
+  } catch (error) {
+    console.error('加载入库默认选项失败', error)
+  }
+}
 
 function formatToday() {
   const now = new Date()
@@ -155,18 +206,13 @@ function handleOptionSelected(payload: {
 }
 
 function openProductSelect() {
-  uni.navigateTo({ url: '/pages/stock/product-select/index' })
+  uni.navigateTo({
+    url: `/pages/stock/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}`,
+  })
 }
 
 function handleProductsSelected(items: InboundRecordItem[]) {
-  for (const selected of items) {
-    const existing = goods.value.find((item) => item.productId === selected.productId)
-    if (existing) {
-      existing.quantity += selected.quantity
-    } else {
-      goods.value.push({ ...selected })
-    }
-  }
+  goods.value = items.map((item) => ({ ...item }))
 }
 
 function increaseGoods(index: number) {
@@ -275,7 +321,7 @@ async function save() {
       )
       evidenceFileIds.value.push(fileId)
     }
-    await createInboundRecord(tenantId, {
+    const result = await createInboundRecord(tenantId, {
       date: date.value,
       title: titleName.value,
       supplier: supplierName.value,
@@ -286,8 +332,19 @@ async function save() {
       imageFileIds: evidenceFileIds.value,
       notes: notes.value,
     })
-    uni.showToast({ title: '入库保存成功', icon: 'success' })
-    uni.navigateBack()
+    const record = result.record as Record<string, unknown>
+    const recordId = typeof record._id === 'string' ? record._id : ''
+    const successParams = [
+      ['type', 'inbound'],
+      ['recordId', recordId],
+      ['title', titleName.value],
+      ['date', date.value],
+      ['warehouse', warehouseName.value],
+      ['supplier', supplierName.value],
+      ['count', String(goods.value.length)],
+      ['total', String(goods.value.reduce((total, item) => total + item.quantity, 0))],
+    ].map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')
+    uni.reLaunch({ url: `/pages/stock/success/index?${successParams}` })
   } catch (error) {
     uni.showToast({ title: error instanceof Error ? error.message : '保存失败', icon: 'none' })
   } finally {
@@ -299,56 +356,83 @@ async function save() {
 <style scoped>
 .inbound-page {
   min-height: 100vh;
-  padding: 24rpx 24rpx calc(168rpx + env(safe-area-inset-bottom));
+  padding: 20rpx 28rpx calc(176rpx + env(safe-area-inset-bottom));
   background: #f5f6f8;
   box-sizing: border-box;
 }
 
-.section-title {
-  display: block;
-  margin: 0 4rpx 12rpx;
-  color: #1f2937;
-  font-size: 28rpx;
-  font-weight: 700;
-}
-
-.panel-card {
-  overflow: hidden;
-  margin-bottom: 20rpx;
-  border: 1rpx solid #ebedf0;
-  border-radius: 18rpx;
-  background: #fff;
-}
-
-.detail-heading {
+/* 分区标题栏 */
+.section-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-top: 8rpx;
+  margin: 22rpx 8rpx 12rpx;
 }
 
-.detail-heading .section-title {
-  margin-bottom: 12rpx;
+.section-header:first-child {
+  margin-top: 4rpx;
 }
 
-.detail-count {
-  margin: 0 4rpx 12rpx;
-  color: #8b929c;
+.section-title {
+  color: #6e7781;
+  font-size: 24rpx;
+  font-weight: 500;
+}
+
+.section-hint {
+  color: #8c959f;
   font-size: 22rpx;
 }
 
+/* 卡片容器 */
+.panel-card {
+  overflow: hidden;
+  border: 1rpx solid #ebedf0;
+  border-radius: 18rpx;
+  background: #ffffff;
+}
+
+.panel-card :deep(.van-cell) {
+  padding: 24rpx 26rpx;
+  background: #ffffff;
+}
+
+.panel-card :deep(.van-cell__title) {
+  color: #374151;
+  font-size: 27rpx;
+  font-weight: 500;
+}
+
+.panel-card :deep(.cell-value--filled) {
+  color: #1f2937;
+  font-size: 26rpx;
+  font-weight: 500;
+}
+
+.panel-card :deep(.cell-value--placeholder) {
+  color: #9ca3af;
+  font-size: 26rpx;
+}
+
+.panel-card :deep(.van-field__control) {
+  color: #1f2937;
+  font-size: 27rpx;
+}
+
+/* 货物明细操作区 */
 .detail-actions {
   display: grid;
   grid-template-columns: 1fr 1fr;
+  background: #fafafa;
   border-bottom: 1rpx solid #f0f1f3;
 }
 
 .detail-action {
-  height: 96rpx;
+  height: 92rpx;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10rpx;
+  gap: 8rpx;
   color: #1f2937;
   font-size: 26rpx;
   font-weight: 600;
@@ -360,43 +444,61 @@ async function save() {
 }
 
 .detail-action--hover {
-  background: #f9fafb;
+  background: #f3f4f6;
 }
 
+.action-plus {
+  font-size: 28rpx;
+  line-height: 1;
+}
+
+/* 空明细状态 */
 .goods-empty {
-  min-height: 180rpx;
+  min-height: 200rpx;
+  padding: 36rpx 24rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  text-align: center;
+}
+
+.empty-mark {
+  color: #9ca3af;
+  font-size: 40rpx;
+  line-height: 1.2;
 }
 
 .goods-empty-title {
-  color: #6b7280;
+  margin-top: 10rpx;
+  color: #374151;
   font-size: 26rpx;
   font-weight: 600;
 }
 
 .goods-empty-desc {
-  margin-top: 8rpx;
-  color: #9ca3af;
+  margin-top: 6rpx;
+  color: #8b929c;
   font-size: 22rpx;
 }
 
+/* 已选货物列表 */
 .goods-list {
   padding: 0 24rpx;
 }
 
 .goods-row {
-  min-height: 112rpx;
+  min-height: 120rpx;
+  padding: 18rpx 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
+  box-sizing: border-box;
 }
 
 .goods-row.has-divider {
-  border-bottom: 1rpx solid #f0f1f3;
+  border-bottom: 1rpx solid #f2f3f5;
 }
 
 .goods-main {
@@ -405,6 +507,13 @@ async function save() {
   display: flex;
   flex-direction: column;
   gap: 6rpx;
+}
+
+.goods-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6rpx;
+  min-width: 0;
 }
 
 .goods-name {
@@ -416,74 +525,98 @@ async function save() {
   white-space: nowrap;
 }
 
+.goods-unit {
+  color: #8b929c;
+  font-size: 21rpx;
+  flex-shrink: 0;
+}
+
 .goods-code {
   color: #8b929c;
   font-size: 21rpx;
 }
 
+/* 步进器 */
 .goods-stepper {
   display: flex;
   align-items: center;
+  gap: 8rpx;
   flex-shrink: 0;
 }
 
 .goods-step-btn {
-  width: 50rpx;
-  height: 50rpx;
-  border: 1rpx solid #dfe3e8;
+  width: 52rpx;
+  height: 52rpx;
+  border-radius: 50%;
+  border: 1rpx solid #d1d5db;
+  background: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #374151;
+  color: #1f2937;
   font-size: 28rpx;
+  line-height: 1;
   box-sizing: border-box;
+}
+
+.goods-step-btn--hover {
+  background: #f3f4f6;
 }
 
 .goods-step-value {
-  min-width: 58rpx;
-  height: 50rpx;
-  border-top: 1rpx solid #dfe3e8;
-  border-bottom: 1rpx solid #dfe3e8;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  min-width: 48rpx;
+  text-align: center;
   color: #1f2937;
-  font-size: 23rpx;
-  box-sizing: border-box;
+  font-size: 25rpx;
+  font-weight: 700;
 }
 
 .goods-step-btn--add {
-  border-radius: 0 8rpx 8rpx 0;
-  background: #1f2937;
   border-color: #1f2937;
-  color: #fff;
+  background: #1f2937;
+  color: #ffffff;
 }
 
+.goods-step-btn--add-hover {
+  opacity: 0.88;
+}
+
+/* 图片凭证区 */
 .image-section {
-  padding: 20rpx 24rpx;
-  border-bottom: 1rpx solid #f0f1f3;
+  padding: 22rpx 26rpx;
+  border-bottom: 1rpx solid #f2f3f5;
+}
+
+.image-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14rpx;
 }
 
 .field-label {
-  display: block;
-  margin-bottom: 14rpx;
-  color: #1f2937;
-  font-size: 26rpx;
-  font-weight: 600;
+  color: #374151;
+  font-size: 27rpx;
+  font-weight: 500;
+}
+
+.image-counter {
+  color: #8b929c;
+  font-size: 22rpx;
 }
 
 .image-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 12rpx;
+  gap: 14rpx;
 }
 
 .evidence-item,
 .evidence-add {
   position: relative;
-  width: 128rpx;
-  height: 128rpx;
-  border-radius: 12rpx;
+  width: 136rpx;
+  height: 136rpx;
+  border-radius: 14rpx;
   overflow: hidden;
   box-sizing: border-box;
 }
@@ -496,54 +629,74 @@ async function save() {
 
 .evidence-remove {
   position: absolute;
-  right: 6rpx;
-  top: 6rpx;
-  width: 36rpx;
-  height: 36rpx;
-  border-radius: 10rpx;
+  right: 8rpx;
+  top: 8rpx;
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 50%;
   background: rgba(31, 41, 55, 0.82);
-  color: #fff;
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.evidence-remove--hover {
+  background: #dc2626;
+}
+
+.remove-mark {
   font-size: 24rpx;
   line-height: 1;
 }
 
 .evidence-add {
-  border: 1rpx dashed #cbd1d8;
-  background: #f8f9fa;
+  border: 2rpx dashed #d1d5db;
+  background: #f9fafb;
   color: #6b7280;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6rpx;
-  font-size: 21rpx;
+  gap: 4rpx;
 }
 
 .evidence-add--hover {
-  background: #f1f3f5;
+  background: #f3f4f6;
 }
 
+.add-photo-plus {
+  font-size: 32rpx;
+  line-height: 1;
+  color: #4b5563;
+}
+
+.add-photo-text {
+  font-size: 21rpx;
+  font-weight: 500;
+}
+
+/* 底部固定保存栏 */
 .footer-bar {
   position: fixed;
   left: 0;
   right: 0;
   bottom: 0;
   z-index: 20;
-  height: calc(112rpx + env(safe-area-inset-bottom));
-  padding: 16rpx 24rpx env(safe-area-inset-bottom);
-  background: #fff;
-  border-top: 1rpx solid #e9eaec;
+  min-height: calc(118rpx + env(safe-area-inset-bottom));
+  padding: 16rpx 28rpx calc(20rpx + env(safe-area-inset-bottom));
+  background: #ffffff;
+  border-top: 1rpx solid #eceef2;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 20rpx;
   box-sizing: border-box;
 }
 
 .footer-summary {
   flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 4rpx;
@@ -551,7 +704,7 @@ async function save() {
 
 .footer-summary-title {
   color: #1f2937;
-  font-size: 26rpx;
+  font-size: 27rpx;
   font-weight: 700;
 }
 
@@ -561,16 +714,18 @@ async function save() {
 }
 
 .save-button {
-  width: 220rpx;
-  height: 78rpx;
-  border-radius: 12rpx;
+  min-width: 220rpx;
+  height: 84rpx;
+  padding: 0 36rpx;
+  border-radius: 999rpx;
   background: #1f2937;
-  color: #fff;
+  color: #ffffff;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 26rpx;
-  font-weight: 700;
+  font-size: 27rpx;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .save-button--hover {
@@ -578,6 +733,6 @@ async function save() {
 }
 
 .save-button.is-disabled {
-  opacity: 0.6;
+  opacity: 0.55;
 }
 </style>
