@@ -27,7 +27,7 @@
           <van-icon name="scan" size="18px" color="#1f2937" />
           <text>扫码添加</text>
         </view>
-        <view class="detail-action" hover-class="detail-action--hover" @click="openProductSelect">
+        <view class="detail-action" hover-class="detail-action--hover" @click="openProductSelect()">
           <van-icon name="plus" size="18px" color="#1f2937" />
           <text>手动添加</text>
         </view>
@@ -39,15 +39,15 @@
       </view>
       <view v-else class="goods-list">
         <view v-for="(goodsItem, index) in goods" :key="goodsItem.productId"
-          class="goods-row" :class="{ 'has-divider': index < goods.length - 1 }">
+          class="goods-row" :class="{ 'has-divider': index < goods.length - 1 }"
+          hover-class="goods-row--hover" @click="openProductSelect()">
           <view class="goods-main">
             <text class="goods-name">{{ goodsItem.name }}</text>
             <text class="goods-code">编号：{{ goodsItem.code || '未设置' }}</text>
           </view>
-          <view class="goods-stepper">
-            <view class="goods-step-btn" @click="decreaseGoods(index)">−</view>
-            <text class="goods-step-value">{{ goodsItem.quantity }}</text>
-            <view class="goods-step-btn goods-step-btn--add" @click="increaseGoods(index)">＋</view>
+          <view class="goods-selection">
+            <text class="goods-quantity">{{ goodsItem.quantity }} 件</text>
+            <text class="goods-strategy">{{ strategyLabel(goodsItem.outboundStrategy) }}</text>
           </view>
         </view>
       </view>
@@ -95,13 +95,14 @@ import {
   createOutboundRecord,
   listStockContacts,
   listStockOptions,
-  type InboundRecordItem,
+  type OutboundRecordItem,
+  type OutboundStrategy,
 } from '@/services/stock'
 import { listInventory } from '@/services/inventory'
 import { cloudService } from '@/services/CloudService'
 
 const OPTION_EVENT = 'stock:option-selected'
-const PRODUCTS_EVENT = 'stock:products-selected'
+const PRODUCTS_EVENT = 'stock:outbound-products-selected'
 const authStore = useAuthStore()
 const date = ref(formatToday())
 const titleName = ref('销售出库')
@@ -109,7 +110,7 @@ const supplierName = ref('')
 const warehouseName = ref('')
 const recorderName = ref(authStore.profileName || '微信用户')
 const recorderId = ref(authStore.user?.userId || '')
-const goods = ref<InboundRecordItem[]>([])
+const goods = ref<OutboundRecordItem[]>([])
 const evidenceUrls = ref<string[]>([])
 const evidenceFileIds = ref<string[]>([])
 const notes = ref('')
@@ -170,33 +171,54 @@ function handleOptionSelected(payload: {
   if (!payload.name) return
   if (payload.mode === 'outboundType') titleName.value = payload.name
   if (payload.mode === 'supplier') supplierName.value = payload.name
-  if (payload.mode === 'warehouse') warehouseName.value = payload.name
+  if (payload.mode === 'warehouse' && payload.name !== warehouseName.value) {
+    if (goods.value.length > 0) {
+      uni.showModal({
+        title: '更换出货仓库',
+        content: '更换仓库会清空已选商品和批次分配，是否继续？',
+        confirmText: '清空并更换',
+        success: (result) => {
+          if (result.confirm) {
+            goods.value = []
+            warehouseName.value = payload.name || ''
+          }
+        },
+      })
+    } else {
+      warehouseName.value = payload.name
+    }
+  }
   if (payload.mode === 'recorder') {
     recorderName.value = payload.name
     recorderId.value = payload.recorderId || ''
   }
 }
 
-function openProductSelect() {
+function openProductSelect(productId = '', addOne = false) {
+  if (!warehouseName.value) {
+    uni.showToast({ title: '请先选择出货仓库', icon: 'none' })
+    return
+  }
   uni.navigateTo({
-    url: `/pages/stock/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}`,
+    url: `/pages/stock/outbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}&warehouse=${encodeURIComponent(warehouseName.value)}${productId ? `&productId=${encodeURIComponent(productId)}&addOne=${addOne ? '1' : '0'}` : ''}`,
   })
 }
 
-function handleProductsSelected(items: InboundRecordItem[]) {
+function handleProductsSelected(items: OutboundRecordItem[]) {
   goods.value = items.map((item) => ({ ...item }))
 }
 
-function increaseGoods(index: number) {
-  goods.value[index].quantity += 1
-}
-
-function decreaseGoods(index: number) {
-  if (goods.value[index].quantity <= 1) goods.value.splice(index, 1)
-  else goods.value[index].quantity -= 1
+function strategyLabel(strategy?: OutboundStrategy) {
+  if (strategy === 'expiry') return '先到期先出'
+  if (strategy === 'manual') return '手动批次'
+  return '先进先出'
 }
 
 async function scanAdd() {
+  if (!warehouseName.value) {
+    uni.showToast({ title: '请先选择出货仓库', icon: 'none' })
+    return
+  }
   uni.scanCode({
     onlyFromCamera: false,
     scanType: ['barCode', 'qrCode'],
@@ -211,15 +233,7 @@ async function scanAdd() {
           uni.showToast({ title: '未找到该商品条码', icon: 'none' })
           return
         }
-        const existing = goods.value.find((item) => item.productId === found._id)
-        if (existing) existing.quantity += 1
-        else goods.value.push({
-          productId: found._id,
-          name: found.name,
-          code: found.code,
-          unit: found.unit,
-          quantity: 1,
-        })
+        openProductSelect(found._id, true)
       } catch (error) {
         uni.showToast({ title: error instanceof Error ? error.message : '扫码添加失败', icon: 'none' })
       }
@@ -338,10 +352,10 @@ async function save() {
 .goods-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
 .goods-name { overflow: hidden; color: #1f2937; font-size: 27rpx; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .goods-code { color: #8b929c; font-size: 21rpx; }
-.goods-stepper { display: flex; align-items: center; flex-shrink: 0; }
-.goods-step-btn { width: 50rpx; height: 50rpx; border: 1rpx solid #dfe3e8; display: flex; align-items: center; justify-content: center; color: #374151; font-size: 28rpx; box-sizing: border-box; }
-.goods-step-value { min-width: 58rpx; height: 50rpx; border-top: 1rpx solid #dfe3e8; border-bottom: 1rpx solid #dfe3e8; display: flex; align-items: center; justify-content: center; color: #1f2937; font-size: 23rpx; box-sizing: border-box; }
-.goods-step-btn--add { border-radius: 0 8rpx 8rpx 0; background: #1f2937; border-color: #1f2937; color: #fff; }
+.goods-row--hover { background: #f9fafb; }
+.goods-selection { display: flex; flex-direction: column; align-items: flex-end; gap: 6rpx; flex-shrink: 0; }
+.goods-quantity { color: #1f2937; font-size: 24rpx; font-weight: 700; }
+.goods-strategy { color: #8b929c; font-size: 20rpx; }
 .image-section { padding: 20rpx 24rpx; border-bottom: 1rpx solid #f0f1f3; }
 .field-label { display: block; margin-bottom: 14rpx; color: #1f2937; font-size: 26rpx; font-weight: 600; }
 .image-grid { display: flex; flex-wrap: wrap; gap: 12rpx; }

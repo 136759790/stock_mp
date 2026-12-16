@@ -153,7 +153,7 @@ async function submit() {
       }
       uni.showToast({ title: '空间创建成功', icon: 'success' })
     }
-    uni.navigateBack()
+    returnFromPage()
   } catch (error) {
     errorMessage.value =
       error instanceof Error ? error.message : '保存空间资料失败，请稍后重试'
@@ -163,7 +163,19 @@ async function submit() {
 }
 
 function cancel() {
-  if (!saving.value) uni.navigateBack()
+  if (!saving.value) returnFromPage()
+}
+
+function returnFromPage() {
+  if (getCurrentPages().length > 1) {
+    uni.navigateBack()
+    return
+  }
+  if (authStore.currentTenant) {
+    uni.reLaunch({ url: '/pages/home/index' })
+    return
+  }
+  uni.showToast({ title: '请先创建工作空间', icon: 'none' })
 }
 </script>
 

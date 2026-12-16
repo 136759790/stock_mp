@@ -68,6 +68,14 @@
               <text>＋</text>
             </view>
           </view>
+          <view v-if="goodsItem.requiresExpiry" class="expiry-field"
+            hover-class="expiry-field--hover" @click="openExpirySheet(index)">
+            <text class="expiry-label">到期日期（必填）</text>
+            <view class="expiry-picker" :class="{ 'is-empty': !goodsItem.expiryDate }">
+              {{ goodsItem.expiryDate || '填写到期日期' }}
+              <van-icon name="arrow" size="14px" color="#9ca3af" />
+            </view>
+          </view>
         </view>
       </view>
     </view>
@@ -115,6 +123,69 @@
         <text>{{ saving ? '保存中...' : '保存入库' }}</text>
       </view>
     </view>
+
+    <van-popup :show="showExpirySheet" position="bottom" round safe-area-inset-bottom @close="closeExpirySheet">
+      <view class="expiry-sheet">
+        <view class="expiry-sheet-header">
+          <view class="expiry-sheet-title-wrap">
+            <text class="expiry-sheet-title">设置商品有效期</text>
+            <text class="expiry-sheet-subtitle">{{ activeExpiryProduct?.name || '' }}</text>
+          </view>
+          <view class="expiry-sheet-close" @click="closeExpirySheet">×</view>
+        </view>
+
+        <view class="expiry-mode-selector">
+          <view class="expiry-mode-option" :class="{ 'is-active': expiryMode === 'direct' }"
+            @click="selectExpiryMode('direct')">直接填写到期日期</view>
+          <view class="expiry-mode-option" :class="{ 'is-active': expiryMode === 'calculate' }"
+            @click="selectExpiryMode('calculate')">按生产日期计算</view>
+        </view>
+
+        <template v-if="expiryMode === 'direct'">
+          <view class="expiry-sheet-field">
+            <text class="expiry-sheet-label">到期日期</text>
+            <picker mode="date" :value="expiryDraft.expiryDate || date" @change="handleExpiryDateChange">
+              <view class="expiry-sheet-picker" :class="{ 'is-empty': !expiryDraft.expiryDate }">
+                {{ expiryDraft.expiryDate || '请选择到期日期' }}
+                <van-icon name="arrow" size="14px" color="#9ca3af" />
+              </view>
+            </picker>
+          </view>
+        </template>
+        <template v-else>
+          <view class="expiry-sheet-field">
+            <text class="expiry-sheet-label">生产日期</text>
+            <picker mode="date" :value="expiryDraft.productionDate || date" @change="handleProductionDateChange">
+              <view class="expiry-sheet-picker" :class="{ 'is-empty': !expiryDraft.productionDate }">
+                {{ expiryDraft.productionDate || '请选择生产日期' }}
+                <van-icon name="arrow" size="14px" color="#9ca3af" />
+              </view>
+            </picker>
+          </view>
+
+          <view class="expiry-sheet-field">
+            <text class="expiry-sheet-label">保质期</text>
+            <view class="shelf-life-input-wrap">
+              <input class="shelf-life-input" type="number" :value="expiryDraft.shelfLifeDays"
+                placeholder="输入天数" @input="handleShelfLifeInput" />
+              <text class="shelf-life-unit">天</text>
+            </view>
+          </view>
+
+          <view class="calculated-expiry">
+            <text class="expiry-sheet-label">计算到期日期</text>
+            <text class="calculated-expiry-value">
+              {{ calculatedExpiryDate || '填写生产日期和保质期后自动计算' }}
+            </text>
+          </view>
+        </template>
+
+        <view class="expiry-sheet-actions">
+          <view class="expiry-sheet-cancel" @click="closeExpirySheet">取消</view>
+          <view class="expiry-sheet-confirm" @click="confirmExpirySheet">确定</view>
+        </view>
+      </view>
+    </van-popup>
   </view>
 </template>
 
@@ -142,9 +213,22 @@ const evidenceUrls = ref<string[]>([])
 const evidenceFileIds = ref<string[]>([])
 const notes = ref('')
 const saving = ref(false)
+const showExpirySheet = ref(false)
+const activeExpiryIndex = ref<number | null>(null)
+const expiryMode = ref<'direct' | 'calculate'>('direct')
+const expiryDraft = ref({ expiryDate: '', productionDate: '', shelfLifeDays: '' })
 
 const totalQuantity = computed(() =>
   goods.value.reduce((total, item) => total + item.quantity, 0),
+)
+const activeExpiryProduct = computed(() =>
+  activeExpiryIndex.value === null ? null : goods.value[activeExpiryIndex.value],
+)
+const calculatedExpiryDate = computed(() =>
+  calculateExpiryDate(
+    expiryDraft.value.productionDate,
+    Number(expiryDraft.value.shelfLifeDays),
+  ),
 )
 
 onLoad(() => {
@@ -207,7 +291,7 @@ function handleOptionSelected(payload: {
 
 function openProductSelect() {
   uni.navigateTo({
-    url: `/pages/stock/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}`,
+    url: `/pages/stock/inbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}`,
   })
 }
 
@@ -254,6 +338,7 @@ async function scanAdd() {
             code: found.code,
             unit: found.unit,
             quantity: 1,
+            requiresExpiry: found.requiresExpiry === true,
           })
         }
       } catch (error) {
@@ -261,6 +346,108 @@ async function scanAdd() {
       }
     },
   })
+}
+
+function openExpirySheet(index: number) {
+  const item = goods.value[index]
+  if (!item || !item.requiresExpiry) return
+  activeExpiryIndex.value = index
+  expiryMode.value = 'direct'
+  expiryDraft.value = {
+    expiryDate: item.expiryDate || '',
+    productionDate: item.productionDate || '',
+    shelfLifeDays: item.shelfLifeDays ? String(item.shelfLifeDays) : '',
+  }
+  showExpirySheet.value = true
+}
+
+function closeExpirySheet() {
+  showExpirySheet.value = false
+  activeExpiryIndex.value = null
+}
+
+function handleProductionDateChange(event: { detail?: { value?: string } }) {
+  expiryDraft.value.productionDate = event.detail?.value || ''
+}
+
+function handleExpiryDateChange(event: { detail?: { value?: string } }) {
+  expiryDraft.value.expiryDate = event.detail?.value || ''
+}
+
+function selectExpiryMode(mode: 'direct' | 'calculate') {
+  expiryMode.value = mode
+}
+
+function handleShelfLifeInput(event: Event) {
+  const detail = (event as Event & { detail?: { value?: string } }).detail
+  const targetValue = (event.target as HTMLInputElement | null)?.value
+  expiryDraft.value.shelfLifeDays = detail?.value ?? targetValue ?? ''
+}
+
+function calculateExpiryDate(productionDate: string, shelfLifeDays: number) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(productionDate)
+  if (!match || !Number.isSafeInteger(shelfLifeDays) || shelfLifeDays <= 0) return ''
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const result = new Date(0)
+  result.setUTCHours(0, 0, 0, 0)
+  result.setUTCFullYear(year, month - 1, day)
+  if (
+    result.getUTCFullYear() !== year ||
+    result.getUTCMonth() !== month - 1 ||
+    result.getUTCDate() !== day
+  ) {
+    return ''
+  }
+  result.setUTCDate(result.getUTCDate() + shelfLifeDays)
+  if (Number.isNaN(result.getTime())) return ''
+  return `${result.getUTCFullYear()}-${String(result.getUTCMonth() + 1).padStart(2, '0')}-${String(result.getUTCDate()).padStart(2, '0')}`
+}
+
+function confirmExpirySheet() {
+  const index = activeExpiryIndex.value
+  const item = index === null ? undefined : goods.value[index]
+  const shelfLifeDays = Number(expiryDraft.value.shelfLifeDays)
+  const expiryDate =
+    expiryMode.value === 'direct' ? expiryDraft.value.expiryDate : calculatedExpiryDate.value
+  if (index === null || !item) {
+    uni.showToast({ title: '商品信息已失效，请重新选择', icon: 'none' })
+    return
+  }
+  if (expiryMode.value === 'direct' && !expiryDate) {
+    uni.showToast({ title: '请选择到期日期', icon: 'none' })
+    return
+  }
+  if (expiryMode.value === 'calculate' && !expiryDraft.value.productionDate) {
+    uni.showToast({ title: '请选择生产日期', icon: 'none' })
+    return
+  }
+  if (
+    expiryMode.value === 'calculate' &&
+    (!Number.isSafeInteger(shelfLifeDays) || shelfLifeDays <= 0)
+  ) {
+    uni.showToast({ title: '请输入有效的保质期天数', icon: 'none' })
+    return
+  }
+  if (!expiryDate) {
+    uni.showToast({ title: '无法计算到期日期，请检查输入', icon: 'none' })
+    return
+  }
+  goods.value[index] = {
+    ...item,
+    ...(expiryMode.value === 'calculate'
+      ? {
+          productionDate: expiryDraft.value.productionDate,
+          shelfLifeDays,
+        }
+      : {
+          productionDate: undefined,
+          shelfLifeDays: undefined,
+        }),
+    expiryDate,
+  }
+  closeExpirySheet()
 }
 
 function handleNotesChange(event: { detail?: string | { value?: string } }) {
@@ -285,6 +472,22 @@ function removeEvidence(index: number) {
   evidenceFileIds.value.splice(index, 1)
 }
 
+function isExpiryInformationValid(item: InboundRecordItem) {
+  if (!item.expiryDate) return false
+  const productionDate = item.productionDate
+  const shelfLifeDays = item.shelfLifeDays
+  if (!productionDate && shelfLifeDays === undefined) return true
+  if (
+    !productionDate ||
+    shelfLifeDays === undefined ||
+    !Number.isSafeInteger(shelfLifeDays) ||
+    shelfLifeDays <= 0
+  ) {
+    return false
+  }
+  return calculateExpiryDate(productionDate, shelfLifeDays) === item.expiryDate
+}
+
 async function save() {
   if (saving.value) return
   if (!titleName.value) {
@@ -303,6 +506,17 @@ async function save() {
     uni.showToast({ title: '请至少添加一个商品', icon: 'none' })
     return
   }
+  const invalidExpiry = goods.value.find(
+    (item) => item.requiresExpiry && !isExpiryInformationValid(item),
+  )
+  if (invalidExpiry) {
+    uni.showToast({
+      title: `请填写${invalidExpiry.name}的到期日期或完整的生产日期和保质期`,
+      icon: 'none',
+    })
+    return
+  }
+
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
 
@@ -491,6 +705,7 @@ async function save() {
   min-height: 120rpx;
   padding: 18rpx 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16rpx;
@@ -534,6 +749,213 @@ async function save() {
 .goods-code {
   color: #8b929c;
   font-size: 21rpx;
+}
+
+.expiry-field {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14rpx 0 2rpx;
+  border-top: 1rpx solid #f2f3f5;
+}
+
+.expiry-field--hover {
+  opacity: 0.75;
+}
+
+.expiry-label {
+  color: #6b7280;
+  font-size: 22rpx;
+}
+
+.expiry-picker {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  color: #1f2937;
+  font-size: 23rpx;
+}
+
+.expiry-picker.is-empty {
+  color: #9ca3af;
+}
+
+.expiry-sheet {
+  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+.expiry-sheet-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20rpx;
+  margin-bottom: 20rpx;
+}
+
+.expiry-sheet-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.expiry-sheet-title {
+  color: #1f2937;
+  font-size: 30rpx;
+  font-weight: 700;
+}
+
+.expiry-sheet-subtitle {
+  color: #8b929c;
+  font-size: 22rpx;
+}
+
+.expiry-sheet-close {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 12rpx;
+  background: #f3f4f6;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 34rpx;
+  line-height: 1;
+}
+
+.expiry-mode-selector {
+  display: flex;
+  gap: 8rpx;
+  padding: 6rpx;
+  border-radius: 12rpx;
+  background: #f3f4f6;
+}
+
+.expiry-mode-option {
+  flex: 1;
+  min-height: 68rpx;
+  padding: 0 12rpx;
+  border-radius: 10rpx;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 23rpx;
+  text-align: center;
+}
+
+.expiry-mode-option.is-active {
+  background: #ffffff;
+  color: #1f2937;
+  font-weight: 600;
+  box-shadow: 0 2rpx 8rpx rgba(31, 41, 55, 0.08);
+}
+
+.expiry-sheet-field {
+  min-height: 92rpx;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f0f1f3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+}
+
+.expiry-sheet-label {
+  color: #374151;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.expiry-sheet-picker {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  color: #1f2937;
+  font-size: 24rpx;
+}
+
+.expiry-sheet-picker.is-empty {
+  color: #9ca3af;
+}
+
+.shelf-life-input-wrap {
+  width: 300rpx;
+  height: 72rpx;
+  padding: 0 18rpx;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 12rpx;
+  background: #ffffff;
+}
+
+.shelf-life-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  color: #1f2937;
+  text-align: right;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.shelf-life-unit {
+  padding-left: 14rpx;
+  border-left: 1rpx solid #e5e7eb;
+  color: #6b7280;
+  font-size: 24rpx;
+}
+
+.calculated-expiry {
+  margin-top: 20rpx;
+  padding: 18rpx 20rpx;
+  border-radius: 12rpx;
+  background: #f5f6f8;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.calculated-expiry-value {
+  color: #1f2937;
+  font-size: 24rpx;
+  font-weight: 700;
+  text-align: right;
+}
+
+.expiry-sheet-actions {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+
+.expiry-sheet-cancel,
+.expiry-sheet-confirm {
+  min-height: 76rpx;
+  border-radius: 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.expiry-sheet-cancel {
+  min-width: 180rpx;
+  border: 1rpx solid #e5e7eb;
+  color: #6b7280;
+}
+
+.expiry-sheet-confirm {
+  flex: 1;
+  background: #1f2937;
+  color: #ffffff;
 }
 
 /* 步进器 */

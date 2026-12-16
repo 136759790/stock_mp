@@ -37,9 +37,19 @@
       <view class="section-title">基础信息</view>
       <view class="info-panel">
         <van-cell-group :border="false">
-          <van-cell title="商品名称" :border="true" :value="item.name" />
-          <van-cell title="商品编号" :border="true" :value="item.code || '未设置'" />
-          <van-cell title="商品条码" :border="true" :value="item.barcode || '未设置'" />
+          <van-cell
+            title="商品条码"
+            :border="true"
+            :value="item.barcode || '未设置'"
+            :is-link="!!item.barcode"
+            @click="openBarcodePage"
+          >
+            <template v-if="item.barcode" #right-icon>
+              <view class="barcode-trigger" aria-label="查看条码打印选项">
+                <van-icon name="arrow" size="16px" color="#4b5563" />
+              </view>
+            </template>
+          </van-cell>
           <van-cell title="计量单位" :border="true" :value="item.unit || '未设置'" />
           <van-cell title="商品规格" :border="false" :value="item.specification || '未设置'" />
         </van-cell-group>
@@ -177,6 +187,28 @@ function previewImage() {
   }
 }
 
+function openBarcodePage() {
+  const currentItem = item.value
+  if (!currentItem?.barcode) return
+
+  const key = `product-barcode-${Date.now()}`
+  try {
+    uni.setStorageSync(key, { barcode: currentItem.barcode, name: currentItem.name })
+    uni.navigateTo({
+      url: `/pages/product/barcode/index?key=${key}`,
+      fail: (error) => {
+        uni.removeStorageSync(key)
+        uni.showToast({ title: error.errMsg || '无法打开条码打印页', icon: 'none' })
+      },
+    })
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '无法打开条码打印页',
+      icon: 'none',
+    })
+  }
+}
+
 function toggleAuxiliary() {
   showAuxiliary.value = !showAuxiliary.value
 }
@@ -298,9 +330,9 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
 }
 
 .stock-block {
-  min-width: 120rpx;
+  width: 180rpx;
   text-align: right;
-  flex-shrink: 0;
+  flex: 0 0 180rpx;
 }
 
 .stock-label {
@@ -313,6 +345,7 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
   color: #1f2937;
   font-size: 34rpx;
   font-weight: 700;
+  white-space: nowrap;
 }
 
 .stock-value--low {
@@ -320,6 +353,7 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
 }
 
 .stock-unit {
+  display: inline;
   margin-left: 6rpx;
   color: #6b7280;
   font-size: 22rpx;
@@ -338,6 +372,18 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
   border-radius: 18rpx;
   background: #ffffff;
   border: 1rpx solid #ebedf0;
+}
+
+.barcode-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.barcode-trigger {
+  width: 52rpx;
+  height: 48rpx;
+  margin-left: 12rpx;
 }
 
 .auxiliary-section {

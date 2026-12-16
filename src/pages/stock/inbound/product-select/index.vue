@@ -98,6 +98,10 @@ interface CartEntry {
   code?: string
   unit?: string
   quantity: number
+  requiresExpiry?: boolean
+  expiryDate?: string
+  productionDate?: string
+  shelfLifeDays?: number
 }
 
 const authStore = useAuthStore()
@@ -161,6 +165,10 @@ onLoad((pageOptions) => {
             code: typeof entry.code === 'string' ? entry.code : undefined,
             unit: typeof entry.unit === 'string' ? entry.unit : undefined,
             quantity: entry.quantity,
+            requiresExpiry: entry.requiresExpiry === true,
+            expiryDate: typeof entry.expiryDate === 'string' ? entry.expiryDate : undefined,
+            productionDate: typeof entry.productionDate === 'string' ? entry.productionDate : undefined,
+            shelfLifeDays: Number.isSafeInteger(entry.shelfLifeDays) ? entry.shelfLifeDays : undefined,
           }
         }
       }
@@ -205,12 +213,15 @@ function selectSecondary(groupId: string) {
 
 function increase(item: InventoryItem) {
   const current = cart.value[item._id]?.quantity || 0
+  const existing = cart.value[item._id]
   cart.value[item._id] = {
+    ...existing,
     productId: item._id,
     name: item.name,
     code: item.code,
     unit: item.unit,
     quantity: current + 1,
+    requiresExpiry: item.requiresExpiry === true,
   }
 }
 

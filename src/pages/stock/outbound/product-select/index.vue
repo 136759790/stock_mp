@@ -1,0 +1,1156 @@
+<template>
+  <view class="select-page">
+    <!-- 顶部搜索栏 -->
+    <view class="top-bar">
+      <van-search :value="keyword" shape="round" background="#ffffff" placeholder="搜索商品名称、编号或条码"
+        @change="handleSearchChange" @clear="keyword = ''" />
+      <text class="stock-source">库存按仓库统计：{{ warehouseName || '未选择仓库' }}</text>
+    </view>
+
+    <!-- 左右双栏选品区 -->
+    <view class="select-body">
+      <scroll-view scroll-y class="category-sidebar">
+        <view class="category-item" :class="{ active: !selectedPrimaryId }" hover-class="category-item--hover"
+          @click="selectPrimary('')">
+          <text>全部分类</text>
+        </view>
+        <view v-for="primary in primaryGroups" :key="primary.groupId" class="category-item"
+          :class="{ active: selectedPrimaryId === primary.groupId }" hover-class="category-item--hover"
+          @click="selectPrimary(primary.groupId)">
+          <text class="category-name">{{ primary.name }}</text>
+        </view>
+      </scroll-view>
+
+      <scroll-view scroll-y class="product-list">
+        <view v-if="secondaryGroups.length" class="secondary-list">
+          <scroll-view scroll-x :show-scrollbar="false" class="secondary-scroll">
+            <view class="secondary-inner">
+              <view class="secondary-chip" :class="{ active: !selectedSecondaryId }" hover-class="secondary-chip--hover"
+                @click="selectSecondary('')">
+                <text>全部</text>
+              </view>
+              <view v-for="secondary in secondaryGroups" :key="secondary.groupId" class="secondary-chip"
+                :class="{ active: selectedSecondaryId === secondary.groupId }" hover-class="secondary-chip--hover"
+                @click="selectSecondary(secondary.groupId)">
+                <text>{{ secondary.name }}</text>
+              </view>
+            </view>
+          </scroll-view>
+        </view>
+
+        <view v-for="(item, index) in filteredItems" :key="item._id" class="product-row" :class="{
+          'has-divider': index < filteredItems.length - 1,
+          'is-selected': (cart[item._id]?.quantity || 0) > 0,
+        }" hover-class="product-row--hover">
+          <view class="product-main" hover-class="product-main--hover" @click="openProductSheet(item)">
+            <view class="product-title-row">
+              <text class="product-name">{{ item.name }}</text>
+            </view>
+            <text class="product-code">编号：{{ item.code || '未设置' }}</text>
+            <text class="warehouse-stock">库存 {{ item.quantity }}{{ item.unit ? ` ${item.unit}` : '' }}</text>
+            <text v-if="cart[item._id]" class="selection-strategy">
+              {{ strategyLabel(cart[item._id].outboundStrategy) }}
+            </text>
+          </view>
+
+          <view class="stepper">
+            <view class="step-btn" :class="{ disabled: !cart[item._id] }"
+              hover-class="step-btn--hover" @click.stop="decreaseProductQuantity(item)">−</view>
+            <text class="step-value">{{ cart[item._id]?.quantity || 0 }}</text>
+            <view class="step-btn step-btn--add" :class="{ disabled: (cart[item._id]?.quantity || 0) >= item.quantity }"
+              hover-class="step-btn--add-hover" @click.stop="increaseProductQuantity(item)">＋</view>
+          </view>
+        </view>
+
+        <view v-if="filteredItems.length === 0" class="empty-state">
+          <text class="empty-mark">∅</text>
+          <text class="empty-title">暂无匹配商品</text>
+          <text class="empty-sub">换个关键词或切换分类试试</text>
+        </view>
+      </scroll-view>
+    </view>
+
+    <!-- 底部已选汇总与完成胶囊按钮 -->
+    <view class="bottom-bar">
+      <view class="summary">
+        <text class="summary-title">已选 {{ selectedCount }} 种商品</text>
+        <text class="summary-sub">合计数量 {{ totalQuantity }}</text>
+      </view>
+      <view class="complete-button" hover-class="complete-button--hover" @click="completeSelection">
+        <text>完成</text>
+      </view>
+    </view>
+
+    <van-popup :show="showSheet" position="bottom" round safe-area-inset-bottom @close="closeSheet">
+      <view class="batch-sheet">
+        <view class="sheet-header">
+          <view class="sheet-title-wrap">
+            <text class="sheet-title">{{ activeProduct?.name || '选择出库批次' }}</text>
+            <text class="sheet-subtitle">仓库：{{ warehouseName || '未选择' }} · 可用 {{ availableQuantity }} 件</text>
+          </view>
+          <view class="sheet-close" @click="closeSheet">×</view>
+        </view>
+
+        <view v-if="batchLoading" class="sheet-state">正在读取批次库存...</view>
+        <view v-else-if="batchError" class="sheet-error">{{ batchError }}</view>
+        <view v-else-if="activeBatches.length === 0" class="sheet-state">该仓库暂无可出库批次</view>
+        <template v-else>
+          <view class="quantity-section">
+            <text class="sheet-label">出库数量</text>
+            <view class="quantity-control">
+              <view class="quantity-button" @click="adjustQuantity(-1)">−</view>
+              <input class="quantity-input" type="number" :value="quantityInput"
+                @input="handleQuantityInput" />
+              <view class="quantity-button quantity-button--add" @click="adjustQuantity(1)">＋</view>
+            </view>
+          </view>
+
+          <view class="strategy-section">
+            <text class="sheet-label">出库策略</text>
+            <view class="strategy-options">
+              <view class="strategy-option" :class="{ active: selectedStrategy === 'fifo' }"
+                @click="selectAutoStrategy('fifo')">先进先出</view>
+              <view v-if="hasExpiryBatch" class="strategy-option"
+                :class="{ active: selectedStrategy === 'expiry' }" @click="selectAutoStrategy('expiry')">
+                先到期先出
+              </view>
+              <text v-if="selectedStrategy === 'manual'" class="manual-strategy">手动批次</text>
+            </view>
+          </view>
+
+          <view class="manual-batch-row" hover-class="manual-batch-row--hover" @click="openBatchSelect">
+            <view class="manual-batch-copy">
+              <text class="sheet-label">手动选择批次</text>
+              <text class="manual-batch-hint">
+                {{ manualBatchAllocations.length
+                  ? `已选 ${manualBatchAllocations.length} 个批次，共 ${manualTotal} 件`
+                  : '进入批次列表分别设置数量' }}
+              </text>
+            </view>
+            <van-icon name="arrow" size="16px" color="#9ca3af" />
+          </view>
+        </template>
+
+        <view v-if="!batchLoading && cart[activeProduct?._id || '']" class="sheet-actions">
+          <view class="sheet-remove" @click="removeActiveProduct">移除商品</view>
+          <view v-if="!batchError && activeBatches.length" class="sheet-confirm" @click="confirmProduct">
+            {{ selectedStrategy === 'manual' ? `确认 ${manualTotal} 件` : '确定' }}
+          </view>
+        </view>
+        <view v-else-if="!batchLoading && !batchError && activeBatches.length" class="sheet-actions">
+          <view class="sheet-confirm" @click="confirmProduct">
+            {{ selectedStrategy === 'manual' ? `确认 ${manualTotal} 件` : '确定' }}
+          </view>
+        </view>
+      </view>
+    </van-popup>
+  </view>
+</template>
+
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { onLoad, onUnload } from '@dcloudio/uni-app'
+import { useAuthStore } from '@/stores/auth'
+import { listInventory } from '@/services/inventory'
+import {
+  listStockBatches,
+  listStockProductGroups,
+  type OutboundRecordItem,
+  type OutboundStrategy,
+  type StockBatch,
+  type StockBatchAllocation,
+  type StockProductGroup,
+} from '@/services/stock'
+import type { InventoryItem } from '@/types/inventory'
+
+const authStore = useAuthStore()
+const items = ref<InventoryItem[]>([])
+const groups = ref<StockProductGroup[]>([])
+const selectedPrimaryId = ref('')
+const selectedSecondaryId = ref('')
+const keyword = ref('')
+const cart = ref<Record<string, OutboundRecordItem>>({})
+const warehouseName = ref('')
+const showSheet = ref(false)
+const activeProduct = ref<InventoryItem | null>(null)
+const activeBatches = ref<StockBatch[]>([])
+const batchLoading = ref(false)
+const batchError = ref('')
+const quantityInput = ref('1')
+const selectedStrategy = ref<OutboundStrategy>('fifo')
+const manualBatchAllocations = ref<StockBatchAllocation[]>([])
+let batchRequestSequence = 0
+
+const primaryGroups = computed(() => groups.value.filter((group) => !group.parentId))
+const secondaryGroups = computed(() =>
+  selectedPrimaryId.value
+    ? groups.value.filter((group) => group.parentId === selectedPrimaryId.value)
+    : [],
+)
+const filteredItems = computed(() => {
+  const search = keyword.value.trim().toLocaleLowerCase()
+  return items.value.filter((item) => {
+    const matchesCategory =
+      !selectedPrimaryId.value ||
+      (selectedSecondaryId.value
+        ? item.groupId === selectedSecondaryId.value
+        : item.groupId === selectedPrimaryId.value ||
+        groups.value.some(
+          (group) =>
+            group.groupId === item.groupId &&
+            group.parentId === selectedPrimaryId.value,
+        ))
+    const matchesSearch =
+      !search ||
+      item.name.toLocaleLowerCase().includes(search) ||
+      (item.code?.toLocaleLowerCase().includes(search) ?? false) ||
+      (item.barcode?.toLocaleLowerCase().includes(search) ?? false)
+    return matchesCategory && matchesSearch
+  })
+})
+const selectedCount = computed(() => Object.keys(cart.value).length)
+const totalQuantity = computed(() =>
+  Object.values(cart.value).reduce((total, entry) => total + entry.quantity, 0),
+)
+const availableQuantity = computed(() =>
+  activeBatches.value.reduce((total, batch) => total + batch.remainingQuantity, 0),
+)
+const hasExpiryBatch = computed(() => activeBatches.value.some((batch) => Boolean(batch.expiryDate)))
+const manualTotal = computed(() =>
+  manualBatchAllocations.value.reduce((total, allocation) => total + allocation.quantity, 0),
+)
+
+onLoad((pageOptions) => {
+  uni.$on('stock:outbound-batches-selected', handleManualBatchesSelected)
+  if (typeof pageOptions?.warehouse === 'string') {
+    try {
+      warehouseName.value = decodeURIComponent(pageOptions.warehouse)
+    } catch {
+      warehouseName.value = pageOptions.warehouse
+    }
+  }
+  try {
+    const selected = typeof pageOptions?.selected === 'string'
+      ? JSON.parse(decodeURIComponent(pageOptions.selected))
+      : []
+    if (Array.isArray(selected)) {
+      cart.value = {}
+      for (const entry of selected) {
+        if (
+          entry &&
+          typeof entry.productId === 'string' &&
+          typeof entry.name === 'string' &&
+          Number.isSafeInteger(entry.quantity) &&
+          entry.quantity > 0
+        ) {
+          cart.value[entry.productId] = {
+            productId: entry.productId,
+            name: entry.name,
+            code: typeof entry.code === 'string' ? entry.code : undefined,
+            unit: typeof entry.unit === 'string' ? entry.unit : undefined,
+            quantity: entry.quantity,
+            outboundStrategy: isOutboundStrategy(entry.outboundStrategy)
+              ? entry.outboundStrategy
+              : 'fifo',
+            batchAllocations: Array.isArray(entry.batchAllocations)
+              ? entry.batchAllocations.filter(isBatchAllocation)
+              : [],
+          }
+        }
+      }
+    }
+  } catch (error) {
+    console.error('恢复已选商品失败', error)
+  }
+  void loadData(
+    typeof pageOptions?.productId === 'string' ? pageOptions.productId : '',
+    pageOptions?.addOne === '1',
+  )
+})
+
+onUnload(() => {
+  uni.$off('stock:outbound-batches-selected', handleManualBatchesSelected)
+})
+
+function isOutboundStrategy(value: unknown): value is OutboundStrategy {
+  return value === 'fifo' || value === 'expiry' || value === 'manual'
+}
+
+function isBatchAllocation(value: unknown): value is StockBatchAllocation {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'batchId' in value &&
+    typeof value.batchId === 'string' &&
+    'batchNo' in value &&
+    typeof value.batchNo === 'string' &&
+    'quantity' in value &&
+    typeof value.quantity === 'number' &&
+    Number.isSafeInteger(value.quantity) &&
+    value.quantity > 0
+  )
+}
+
+async function loadData(initialProductId: string, addOne: boolean) {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  try {
+    const [inventory, groupResult] = await Promise.all([
+      listInventory(tenantId, warehouseName.value),
+      listStockProductGroups(tenantId),
+    ])
+    items.value = inventory
+    groups.value = groupResult.groups
+    if (initialProductId) {
+      const initialProduct = items.value.find((item) => item._id === initialProductId)
+      if (initialProduct) await openProductSheet(initialProduct, addOne)
+    }
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '加载失败',
+      icon: 'none',
+    })
+  }
+}
+
+function handleSearchChange(event: { detail?: string | { value?: string } }) {
+  keyword.value =
+    typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
+}
+
+function selectPrimary(groupId: string) {
+  selectedPrimaryId.value = groupId
+  selectedSecondaryId.value = ''
+}
+
+function selectSecondary(groupId: string) {
+  selectedSecondaryId.value = groupId
+}
+
+async function openProductSheet(item: InventoryItem, addOne = false) {
+  const requestSequence = ++batchRequestSequence
+  activeProduct.value = item
+  activeBatches.value = []
+  batchError.value = ''
+  batchLoading.value = false
+  showSheet.value = true
+  const existing = cart.value[item._id]
+  selectedStrategy.value = existing?.outboundStrategy || 'fifo'
+  const startingQuantity = (existing?.quantity || 0) +
+    (addOne && existing?.outboundStrategy !== 'manual' ? 1 : 0)
+  quantityInput.value = String(startingQuantity || 1)
+  manualBatchAllocations.value = (existing?.batchAllocations || []).map((allocation) => ({
+    ...allocation,
+  }))
+
+  if (!warehouseName.value) {
+    batchError.value = '请先返回出库单选择出货仓库'
+    return
+  }
+
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) {
+    batchError.value = '当前工作空间不可用'
+    return
+  }
+  batchLoading.value = true
+  try {
+    const result = await listStockBatches(tenantId, {
+      productId: item._id,
+      warehouse: warehouseName.value,
+    })
+    if (requestSequence !== batchRequestSequence) return
+    activeBatches.value = result.batches
+      .filter((batch) => batch.status === 'active' && batch.remainingQuantity > 0)
+      .sort((first, second) => first.createdAt - second.createdAt)
+    const refreshedAllocations: StockBatchAllocation[] = []
+    let allocationsChanged = false
+    for (const allocation of manualBatchAllocations.value) {
+      const batch = activeBatches.value.find(
+        (candidate) => candidate.batchId === allocation.batchId,
+      )
+      const available = batch?.remainingQuantity || 0
+      if (!batch || allocation.quantity > available) allocationsChanged = true
+      if (batch && Math.min(allocation.quantity, available) > 0) {
+        refreshedAllocations.push({
+          batchId: batch.batchId,
+          batchNo: batch.batchNo,
+          quantity: Math.min(allocation.quantity, available),
+        })
+      }
+    }
+    manualBatchAllocations.value = refreshedAllocations
+    if (selectedStrategy.value === 'manual') {
+      quantityInput.value = String(manualTotal.value || 1)
+    }
+    if (allocationsChanged) {
+      uni.showToast({ title: '批次库存有变化，请重新确认各批次数量', icon: 'none' })
+    }
+    if (selectedStrategy.value === 'expiry' && !hasExpiryBatch.value) {
+      selectedStrategy.value = 'fifo'
+    }
+  } catch (error) {
+    if (requestSequence !== batchRequestSequence) return
+    batchError.value = error instanceof Error ? error.message : '批次库存加载失败'
+  } finally {
+    if (requestSequence === batchRequestSequence) batchLoading.value = false
+  }
+}
+
+function closeSheet() {
+  batchRequestSequence += 1
+  batchLoading.value = false
+  showSheet.value = false
+}
+
+function handleQuantityInput(event: Event) {
+  const detail = (event as Event & { detail?: { value?: string } }).detail
+  const targetValue = (event.target as HTMLInputElement | null)?.value
+  quantityInput.value = detail?.value ?? targetValue ?? ''
+}
+
+function adjustQuantity(delta: number) {
+  const current = Number(quantityInput.value) || 0
+  quantityInput.value = String(Math.max(1, current + delta))
+}
+
+function selectAutoStrategy(strategy: 'fifo' | 'expiry') {
+  selectedStrategy.value = strategy
+  manualBatchAllocations.value = []
+}
+
+function openBatchSelect() {
+  const item = activeProduct.value
+  if (!item) return
+  const quantity = Number(quantityInput.value)
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    uni.showToast({ title: '请先输入有效的出库数量', icon: 'none' })
+    return
+  }
+  if (quantity > availableQuantity.value) {
+    uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
+    return
+  }
+  navigateToBatchSelect(item, quantity, manualBatchAllocations.value, false)
+}
+
+function navigateToBatchSelect(
+  item: InventoryItem,
+  quantity: number,
+  allocations: StockBatchAllocation[],
+  applyToCart: boolean,
+) {
+  if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > item.quantity) {
+    uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
+    return
+  }
+  const selected = encodeURIComponent(JSON.stringify(allocations))
+  const query = [
+    `productId=${encodeURIComponent(item._id)}`,
+    `productName=${encodeURIComponent(item.name)}`,
+    `warehouse=${encodeURIComponent(warehouseName.value)}`,
+    `quantity=${quantity}`,
+    `selected=${selected}`,
+    `applyToCart=${applyToCart ? '1' : '0'}`,
+  ].join('&')
+  uni.navigateTo({ url: `/pages/stock/outbound/batch-select/index?${query}` })
+}
+
+function handleManualBatchesSelected(payload: {
+  productId?: string
+  allocations?: StockBatchAllocation[]
+  quantity?: number
+  applyToCart?: boolean
+}) {
+  if (
+    !payload.productId ||
+    !Array.isArray(payload.allocations) ||
+    typeof payload.quantity !== 'number' ||
+    !Number.isSafeInteger(payload.quantity) ||
+    payload.quantity <= 0 ||
+    payload.allocations.length === 0 ||
+    payload.allocations.some(
+      (allocation) =>
+        !allocation.batchId ||
+        !Number.isSafeInteger(allocation.quantity) ||
+        allocation.quantity <= 0,
+    ) ||
+    payload.allocations.reduce((total, allocation) => total + allocation.quantity, 0) !==
+      payload.quantity
+  ) {
+    uni.showToast({ title: '手动批次数量无效，请重新选择', icon: 'none' })
+    return
+  }
+  const allocations = payload.allocations.map((allocation) => ({ ...allocation }))
+  if (payload.applyToCart) {
+    const existing = cart.value[payload.productId]
+    const item = items.value.find((candidate) => candidate._id === payload.productId)
+    if (!existing || !item || payload.quantity > item.quantity) {
+      uni.showToast({ title: '商品库存已变化，请重新选择批次', icon: 'none' })
+      return
+    }
+    cart.value[payload.productId] = {
+      ...existing,
+      quantity: payload.quantity,
+      outboundStrategy: 'manual',
+      batchAllocations: allocations,
+    }
+    return
+  }
+  if (payload.productId !== activeProduct.value?._id) return
+  manualBatchAllocations.value = allocations
+  quantityInput.value = String(payload.quantity)
+  selectedStrategy.value = 'manual'
+}
+
+function strategyLabel(strategy?: OutboundStrategy) {
+  if (strategy === 'expiry') return '先到期先出'
+  if (strategy === 'manual') return '手动批次'
+  return '先进先出'
+}
+
+function confirmProduct() {
+  const item = activeProduct.value
+  if (!item) return
+  const quantity = Number(quantityInput.value)
+  let batchAllocations: StockBatchAllocation[] | undefined
+  if (selectedStrategy.value === 'manual') {
+    if (manualBatchAllocations.value.length === 0 || manualTotal.value !== quantity) {
+      uni.showToast({ title: '手动批次数量需要与出库数量一致', icon: 'none' })
+      return
+    }
+    batchAllocations = manualBatchAllocations.value.map((allocation) => ({ ...allocation }))
+  }
+  if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+    uni.showToast({ title: '请输入有效的出库数量', icon: 'none' })
+    return
+  }
+  if (quantity > availableQuantity.value) {
+    uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
+    return
+  }
+  cart.value[item._id] = {
+    productId: item._id,
+    name: item.name,
+    code: item.code,
+    unit: item.unit,
+    quantity,
+    outboundStrategy: selectedStrategy.value,
+    ...(batchAllocations ? { batchAllocations } : {}),
+  }
+  closeSheet()
+}
+
+function removeActiveProduct() {
+  if (activeProduct.value) delete cart.value[activeProduct.value._id]
+  closeSheet()
+}
+
+function increaseProductQuantity(item: InventoryItem) {
+  const existing = cart.value[item._id]
+  const current = existing?.quantity || 0
+  if (current >= item.quantity) {
+    uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
+    return
+  }
+  if (existing?.outboundStrategy === 'manual') {
+    if (!existing.batchAllocations?.length) {
+      uni.showToast({ title: '请重新选择手动出库批次', icon: 'none' })
+      return
+    }
+    navigateToBatchSelect(item, current + 1, existing.batchAllocations, true)
+    return
+  }
+  cart.value[item._id] = {
+    productId: item._id,
+    name: item.name,
+    code: item.code,
+    unit: item.unit,
+    quantity: current + 1,
+    outboundStrategy: existing?.outboundStrategy || 'fifo',
+  }
+}
+
+function decreaseProductQuantity(item: InventoryItem) {
+  const existing = cart.value[item._id]
+  if (!existing) return
+  if (existing.quantity <= 1) {
+    delete cart.value[item._id]
+    return
+  }
+  if (existing.outboundStrategy === 'manual') {
+    if (!existing.batchAllocations?.length) {
+      uni.showToast({ title: '请重新选择手动出库批次', icon: 'none' })
+      return
+    }
+    const allocations = existing.batchAllocations.map((allocation) => ({ ...allocation }))
+    let remaining = 1
+    for (let index = allocations.length - 1; index >= 0 && remaining > 0; index -= 1) {
+      const allocated = allocations[index].quantity
+      const reduced = Math.min(allocated, remaining)
+      allocations[index].quantity -= reduced
+      remaining -= reduced
+      if (allocations[index].quantity === 0) allocations.splice(index, 1)
+    }
+    if (remaining > 0) {
+      uni.showToast({ title: '手动批次数量不一致，请重新选择批次', icon: 'none' })
+      return
+    }
+    cart.value[item._id] = {
+      ...existing,
+      quantity: existing.quantity - 1,
+      batchAllocations: allocations,
+    }
+    return
+  }
+  cart.value[item._id] = { ...existing, quantity: existing.quantity - 1 }
+}
+
+function completeSelection() {
+  uni.$emit('stock:outbound-products-selected', Object.values(cart.value))
+  uni.navigateBack()
+}
+</script>
+
+<style scoped>
+.select-page {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: #f5f6f8;
+  box-sizing: border-box;
+}
+
+/* 顶部搜索栏 */
+.top-bar {
+  padding: 14rpx 24rpx;
+  background: #ffffff;
+  border-bottom: 1rpx solid #eceef2;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.top-bar :deep(.van-search) {
+  padding: 0;
+}
+
+.top-bar :deep(.van-search__content) {
+  background: #f3f4f6;
+}
+
+.stock-source {
+  padding: 0 4rpx;
+  color: #8b929c;
+  font-size: 21rpx;
+}
+
+/* 双栏容器 */
+.select-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  padding-bottom: calc(120rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+/* 左侧一级分类栏 */
+.category-sidebar {
+  width: 204rpx;
+  flex-shrink: 0;
+  background: #eef0f4;
+  border-right: 1rpx solid #e5e7eb;
+}
+
+.category-item {
+  min-height: 104rpx;
+  padding: 20rpx 18rpx;
+  color: #6b7280;
+  font-size: 25rpx;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+}
+
+.category-item--hover {
+  background: #e5e7eb;
+}
+
+.category-item.active {
+  background: #ffffff;
+  color: #1f2937;
+  font-weight: 700;
+  box-shadow: inset 6rpx 0 0 #1f2937;
+}
+
+.category-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.35;
+}
+
+/* 右侧商品列表区 */
+.product-list {
+  flex: 1;
+  min-width: 0;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.secondary-list {
+  padding: 16rpx 16rpx 14rpx;
+  background: #ffffff;
+  border-bottom: 1rpx solid #f2f3f5;
+}
+
+.secondary-scroll {
+  white-space: nowrap;
+}
+
+.secondary-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.secondary-chip {
+  height: 54rpx;
+  padding: 0 20rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 999rpx;
+  background: #f9fafb;
+  color: #4b5563;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22rpx;
+  font-weight: 500;
+  box-sizing: border-box;
+}
+
+.secondary-chip--hover {
+  background: #f3f4f6;
+}
+
+.secondary-chip.active {
+  border-color: #1f2937;
+  background: #1f2937;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* 商品行 */
+.product-row {
+  min-height: 132rpx;
+  padding: 20rpx 20rpx;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  box-sizing: border-box;
+}
+
+.product-row.has-divider {
+  border-bottom: 1rpx solid #f2f3f5;
+}
+
+.product-row.is-selected {
+  background: #fafafa;
+}
+
+.product-row--hover {
+  background: #f9fafb;
+}
+
+.product-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.product-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6rpx;
+  min-width: 0;
+}
+
+.product-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #1f2937;
+  font-size: 27rpx;
+  font-weight: 600;
+}
+
+.product-code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #8b929c;
+  font-size: 21rpx;
+}
+
+.warehouse-stock {
+  color: #6b7280;
+  font-size: 21rpx;
+  font-weight: 600;
+}
+
+.selection-strategy {
+  color: #8b929c;
+  font-size: 20rpx;
+}
+
+.product-main--hover {
+  opacity: 0.78;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+.step-btn {
+  width: 48rpx;
+  height: 48rpx;
+  border: 1rpx solid #d1d5db;
+  border-radius: 8rpx;
+  background: #ffffff;
+  color: #1f2937;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 27rpx;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+.step-btn--hover {
+  background: #f3f4f6;
+}
+
+.step-btn.disabled {
+  opacity: 0.4;
+}
+
+.step-btn--add {
+  border-color: #1f2937;
+  background: #1f2937;
+  color: #ffffff;
+}
+
+.step-btn--add-hover {
+  opacity: 0.88;
+}
+
+.step-value {
+  min-width: 40rpx;
+  color: #1f2937;
+  text-align: center;
+  font-size: 25rpx;
+  font-weight: 700;
+}
+
+.batch-sheet {
+  max-height: 82vh;
+  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+.sheet-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20rpx;
+  margin-bottom: 24rpx;
+}
+
+.sheet-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.sheet-title {
+  color: #1f2937;
+  font-size: 30rpx;
+  font-weight: 700;
+}
+
+.sheet-subtitle {
+  color: #8b929c;
+  font-size: 22rpx;
+}
+
+.sheet-close {
+  width: 48rpx;
+  height: 48rpx;
+  border-radius: 12rpx;
+  background: #f3f4f6;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 34rpx;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.sheet-state,
+.sheet-error {
+  min-height: 120rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #8b929c;
+  font-size: 24rpx;
+}
+
+.sheet-error {
+  color: #dc2626;
+  text-align: center;
+}
+
+.strategy-section,
+.quantity-section {
+  margin-top: 24rpx;
+}
+
+.sheet-label {
+  display: block;
+  color: #1f2937;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.strategy-options {
+  display: flex;
+  gap: 12rpx;
+  margin-top: 14rpx;
+}
+
+.strategy-option {
+  min-height: 64rpx;
+  padding: 0 18rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 10rpx;
+  background: #ffffff;
+  color: #4b5563;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 21rpx;
+  box-sizing: border-box;
+}
+
+.strategy-option.active {
+  border-color: #1f2937;
+  background: #1f2937;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.manual-strategy {
+  min-height: 64rpx;
+  padding: 0 16rpx;
+  color: #6b7280;
+  display: flex;
+  align-items: center;
+  font-size: 21rpx;
+}
+
+.quantity-control {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20rpx;
+  margin-top: 14rpx;
+}
+
+.quantity-button {
+  width: 60rpx;
+  height: 60rpx;
+  border: 1rpx solid #d1d5db;
+  border-radius: 10rpx;
+  background: #ffffff;
+  color: #1f2937;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 30rpx;
+  box-sizing: border-box;
+}
+
+.quantity-button--add {
+  border-color: #1f2937;
+  background: #1f2937;
+  color: #ffffff;
+}
+
+.quantity-input {
+  width: 160rpx;
+  height: 60rpx;
+  border-bottom: 1rpx solid #d1d5db;
+  color: #1f2937;
+  text-align: center;
+  font-size: 30rpx;
+}
+
+.manual-batch-row {
+  min-height: 88rpx;
+  margin-top: 22rpx;
+  padding: 14rpx 16rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 12rpx;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  box-sizing: border-box;
+}
+
+.manual-batch-row--hover {
+  background: #f9fafb;
+}
+
+.manual-batch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.manual-batch-hint {
+  color: #8b929c;
+  font-size: 20rpx;
+}
+
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  gap: 16rpx;
+  margin-top: 24rpx;
+}
+
+.sheet-remove,
+.sheet-confirm {
+  min-height: 76rpx;
+  border-radius: 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.sheet-remove {
+  padding: 0 22rpx;
+  border: 1rpx solid #e5e7eb;
+  color: #6b7280;
+}
+
+.sheet-confirm {
+  flex: 1;
+  background: #1f2937;
+  color: #ffffff;
+}
+
+/* 空状态 */
+.empty-state {
+  min-height: 320rpx;
+  padding: 48rpx 24rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.empty-mark {
+  color: #9ca3af;
+  font-size: 40rpx;
+  line-height: 1.2;
+}
+
+.empty-title {
+  margin-top: 10rpx;
+  color: #374151;
+  font-size: 26rpx;
+  font-weight: 500;
+}
+
+.empty-sub {
+  margin-top: 6rpx;
+  color: #8b929c;
+  font-size: 22rpx;
+}
+
+/* 底部汇总与完成栏 */
+.bottom-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  min-height: calc(116rpx + env(safe-area-inset-bottom));
+  padding: 16rpx 24rpx calc(18rpx + env(safe-area-inset-bottom));
+  background: #ffffff;
+  border-top: 1rpx solid #eceef2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  box-sizing: border-box;
+}
+
+.summary {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.summary-title {
+  color: #1f2937;
+  font-size: 27rpx;
+  font-weight: 700;
+}
+
+.summary-sub {
+  color: #8b929c;
+  font-size: 22rpx;
+}
+
+.complete-button {
+  min-width: 210rpx;
+  height: 82rpx;
+  padding: 0 36rpx;
+  border-radius: 999rpx;
+  background: #1f2937;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 27rpx;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.complete-button--hover {
+  opacity: 0.9;
+}
+</style>

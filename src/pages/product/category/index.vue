@@ -2,14 +2,23 @@
   <view class="category-page">
     <!-- 顶部搜索栏 -->
     <view class="top-bar">
-      <van-search :value="keyword" shape="round" background="#ffffff" placeholder="搜索一级或二级分类"
+      <van-search :value="keyword" shape="round" background="#ffffff"
+        :placeholder="isManagementMode ? '搜索商品分组' : '搜索一级或二级分类'"
         @change="handleSearchChange" @clear="handleSearchClear" />
     </view>
 
     <!-- 列表标题行 -->
     <view class="list-header">
-      <text class="list-title">商品分类</text>
-      <text class="list-count">{{ filteredPrimaryCategories.length }} 个一级分类</text>
+      <text class="list-title">{{ isManagementMode ? '商品分组' : '商品分类' }}</text>
+      <view class="list-header-actions">
+        <text class="list-count">
+          {{ isManagementMode ? groups.length + ' 个分组' : filteredPrimaryCategories.length + ' 个一级分类' }}
+        </text>
+        <view class="mode-toggle" hover-class="mode-toggle--hover"
+          @click="isManagementMode ? finishManagementMode() : enterManagementMode()">
+          {{ isManagementMode ? '完成' : '管理' }}
+        </view>
+      </view>
     </view>
 
     <!-- 树形分类列表 -->
@@ -18,28 +27,43 @@
         <view v-for="(primary, pIndex) in filteredPrimaryCategories" :key="primary.groupId" class="tree-node"
           :class="{ 'has-divider': pIndex < filteredPrimaryCategories.length - 1 }">
           <view class="tree-primary" :class="{
-            'tree-primary--active':
+            'tree-primary--active': !isManagementMode &&
               selectedPrimaryId === primary.groupId && !selectedSecondaryId,
-          }" hover-class="row-hover">
+          }" :hover-class="isManagementMode ? '' : 'row-hover'">
             <view class="tree-primary-main" @click="selectPrimary(primary)">
               <text class="primary-name">{{ primary.name }}</text>
               <text class="secondary-count">
                 {{ getSecondaryCategories(primary.groupId).length }} 个子分类
               </text>
             </view>
-            <van-icon name="arrow" size="16px" color="#9ca3af" />
+            <view v-if="isManagementMode" class="group-management-actions">
+              <view class="group-action" hover-class="group-action--hover"
+                @click.stop="openEditCategory(primary)">编辑</view>
+              <view class="group-action group-action--delete" hover-class="group-action--hover"
+                @click.stop="confirmDeleteCategory(primary)">删除</view>
+              <view class="add-sub-button" hover-class="add-sub-button--hover"
+                @click.stop="openAddCategory(primary.groupId)">＋子分组</view>
+            </view>
+            <van-icon v-else name="arrow" size="16px" color="#9ca3af" />
           </view>
 
           <view class="tree-children">
             <view v-for="secondary in getSecondaryCategories(primary.groupId)" :key="secondary.groupId"
               class="tree-secondary" :class="{
-                'tree-secondary--active': selectedSecondaryId === secondary.groupId,
-              }" hover-class="sub-row-hover" @click="selectSecondary(primary, secondary)">
+                'tree-secondary--active': !isManagementMode && selectedSecondaryId === secondary.groupId,
+              }" :hover-class="isManagementMode ? '' : 'sub-row-hover'"
+              @click="selectSecondary(primary, secondary)">
               <view class="secondary-left">
                 <text class="branch-mark">└</text>
                 <text class="secondary-name">{{ secondary.name }}</text>
               </view>
-              <van-icon name="arrow" size="16px" color="#9ca3af" />
+              <view v-if="isManagementMode" class="group-management-actions">
+                <view class="group-action" hover-class="group-action--hover"
+                  @click.stop="openEditCategory(secondary)">编辑</view>
+                <view class="group-action group-action--delete" hover-class="group-action--hover"
+                  @click.stop="confirmDeleteCategory(secondary)">删除</view>
+              </view>
+              <van-icon v-if="!isManagementMode" name="arrow" size="16px" color="#9ca3af" />
             </view>
 
             <view v-if="getSecondaryCategories(primary.groupId).length === 0" class="tree-child-empty">
@@ -52,13 +76,17 @@
 
       <!-- 空状态 -->
       <view v-else class="category-empty">
-        <text class="empty-title">暂无匹配的商品分类</text>
-        <text class="empty-sub">换个关键词搜索，或点击右下角新增分类</text>
+        <text class="empty-title">
+          {{ isManagementMode ? '暂无商品分组' : '暂无匹配的商品分类' }}
+        </text>
+        <text class="empty-sub">
+          {{ isManagementMode ? '点击右下角新增商品分组' : '换个关键词搜索，或点击右下角新增分类' }}
+        </text>
       </view>
     </scroll-view>
 
     <!-- 右下角新增分类按钮 -->
-    <view class="category-fab" hover-class="category-fab--hover" @click="openAddCategory">
+    <view class="category-fab" hover-class="category-fab--hover" @click="openAddCategory()">
       <text class="fab-plus">＋</text>
     </view>
 
@@ -67,7 +95,9 @@
       <view class="add-sheet">
         <view class="sheet-header">
           <text class="sheet-title">
-            新增商品分类
+            {{ isManagementMode
+              ? (editingGroupId ? '编辑商品分组' : '新增商品分组')
+              : '新增商品分类' }}
           </text>
           <view class="close-button" hover-class="close-button--hover" @click="closeAddSheet">
             <text class="close-mark">×</text>
@@ -75,11 +105,14 @@
         </view>
 
         <view class="sheet-field">
-          <van-field label="分类名称" required :border="false" :value="newCategoryName"
-            maxlength="40" placeholder="请输入分类名称" @change="handleCategoryNameChange" />
+          <van-field :label="isManagementMode ? '分组名称' : '分类名称'" required :border="false"
+            :value="newCategoryName" maxlength="40"
+            :placeholder="isManagementMode ? '请输入分组名称' : '请输入分类名称'"
+            @change="handleCategoryNameChange" />
         </view>
 
         <picker
+          v-if="!editingGroupId"
           mode="selector"
           :range="parentCategoryOptions"
           :value="selectedParentIndex"
@@ -103,8 +136,8 @@
             <text>取消</text>
           </view>
           <view class="sheet-button sheet-save" :class="{ 'is-disabled': saving }" hover-class="sheet-save--hover"
-            @click="createCategory">
-            <text>{{ saving ? '保存中...' : '保存分类' }}</text>
+            @click="saveCategory">
+            <text>{{ saving ? '保存中...' : (editingGroupId ? '保存修改' : (isManagementMode ? '保存分组' : '保存分类')) }}</text>
           </view>
         </view>
       </view>
@@ -118,19 +151,25 @@ import { onLoad } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
 import {
   createStockProductGroup,
+  deleteStockProductGroup,
   listStockProductGroups,
+  updateStockProductGroup,
   type StockProductGroup,
 } from '@/services/stock'
 
 const authStore = useAuthStore()
+const isManagementMode = ref(false)
+const returnToSelectionMode = ref(false)
 const groups = ref<StockProductGroup[]>([])
 const selectedPrimaryId = ref('')
 const selectedSecondaryId = ref('')
 const keyword = ref('')
 const showAddSheet = ref(false)
 const newCategoryName = ref('')
+const editingGroupId = ref('')
 const categoryError = ref('')
 const saving = ref(false)
+const deletingGroupId = ref('')
 const selectedParentId = ref('')
 
 const primaryCategories = computed(() =>
@@ -183,10 +222,18 @@ onLoad((options) => {
     uni.switchTab({ url: '/pages/home/index' })
     return
   }
+  isManagementMode.value = options?.mode === 'manage'
+  uni.setNavigationBarTitle({
+    title: isManagementMode.value ? '商品分组' : '商品分类',
+  })
   selectedPrimaryId.value =
-    typeof options?.primaryId === 'string' ? options.primaryId : ''
+    !isManagementMode.value && typeof options?.primaryId === 'string'
+      ? options.primaryId
+      : ''
   selectedSecondaryId.value =
-    typeof options?.groupId === 'string' ? options.groupId : ''
+    !isManagementMode.value && typeof options?.groupId === 'string'
+      ? options.groupId
+      : ''
   void loadCategories()
 })
 
@@ -196,6 +243,7 @@ async function loadCategories() {
   try {
     const result = await listStockProductGroups(tenantId)
     groups.value = result.groups
+    reconcileSelection()
   } catch (error) {
     uni.showToast({
       title: error instanceof Error ? error.message : '加载分类失败',
@@ -205,9 +253,45 @@ async function loadCategories() {
 }
 
 function selectPrimary(category: StockProductGroup) {
+  if (isManagementMode.value) return
   selectedPrimaryId.value = category.groupId
   selectedSecondaryId.value = ''
   confirmSelection()
+}
+
+function enterManagementMode() {
+  returnToSelectionMode.value = true
+  isManagementMode.value = true
+  uni.setNavigationBarTitle({ title: '商品分组' })
+}
+
+function finishManagementMode() {
+  if (!returnToSelectionMode.value) {
+    uni.navigateBack()
+    return
+  }
+  returnToSelectionMode.value = false
+  isManagementMode.value = false
+  uni.setNavigationBarTitle({ title: '商品分类' })
+  reconcileSelection()
+}
+
+function reconcileSelection() {
+  if (!primaryCategories.value.some((group) => group.groupId === selectedPrimaryId.value)) {
+    selectedPrimaryId.value = ''
+    selectedSecondaryId.value = ''
+    return
+  }
+  if (
+    selectedSecondaryId.value &&
+    !groups.value.some(
+      (group) =>
+        group.groupId === selectedSecondaryId.value &&
+        group.parentId === selectedPrimaryId.value,
+    )
+  ) {
+    selectedSecondaryId.value = ''
+  }
 }
 
 function handleSearchChange(event: { detail?: string | { value?: string } }) {
@@ -220,13 +304,23 @@ function handleSearchClear() {
 }
 
 function selectSecondary(primary: StockProductGroup, secondary: StockProductGroup) {
+  if (isManagementMode.value) return
   selectedPrimaryId.value = primary.groupId
   selectedSecondaryId.value = secondary.groupId
   confirmSelection()
 }
 
-function openAddCategory() {
+function openAddCategory(parentId = '') {
+  editingGroupId.value = ''
   newCategoryName.value = ''
+  categoryError.value = ''
+  selectedParentId.value = parentId
+  showAddSheet.value = true
+}
+
+function openEditCategory(group: StockProductGroup) {
+  editingGroupId.value = group.groupId
+  newCategoryName.value = group.name
   categoryError.value = ''
   selectedParentId.value = ''
   showAddSheet.value = true
@@ -235,6 +329,7 @@ function openAddCategory() {
 function closeAddSheet() {
   showAddSheet.value = false
   newCategoryName.value = ''
+  editingGroupId.value = ''
   categoryError.value = ''
   selectedParentId.value = ''
 }
@@ -251,11 +346,11 @@ function handleCategoryNameChange(event: { detail?: string | { value?: string } 
   categoryError.value = ''
 }
 
-async function createCategory() {
+async function saveCategory() {
   if (saving.value) return
   const name = newCategoryName.value.trim()
   if (!name || name.length > 40) {
-    categoryError.value = '请输入 1 至 40 个字符的分类名称'
+    categoryError.value = `请输入 1 至 40 个字符的${isManagementMode.value ? '分组' : '分类'}名称`
     return
   }
   const tenantId = authStore.currentTenant?.tenantId
@@ -264,14 +359,24 @@ async function createCategory() {
   saving.value = true
   categoryError.value = ''
   try {
+    if (editingGroupId.value) {
+      await updateStockProductGroup(tenantId, editingGroupId.value, name)
+      await loadCategories()
+      closeAddSheet()
+      uni.showToast({ title: '商品分组已更新', icon: 'success' })
+      return
+    }
+
     const parentId = selectedParentId.value
     const result = await createStockProductGroup(tenantId, name, parentId)
     await loadCategories()
-    if (parentId) {
-      selectedSecondaryId.value = result.group.groupId
-    } else {
-      selectedPrimaryId.value = result.group.groupId
-      selectedSecondaryId.value = ''
+    if (!isManagementMode.value) {
+      if (parentId) {
+        selectedSecondaryId.value = result.group.groupId
+      } else {
+        selectedPrimaryId.value = result.group.groupId
+        selectedSecondaryId.value = ''
+      }
     }
     closeAddSheet()
   } catch (error) {
@@ -282,7 +387,41 @@ async function createCategory() {
   }
 }
 
+function confirmDeleteCategory(group: StockProductGroup) {
+  if (deletingGroupId.value) return
+  uni.showModal({
+    title: '删除商品分组',
+    content: `确定删除“${group.name}”吗？如果商品正在引用或仍有子分组，系统会阻止删除。`,
+    confirmText: '删除',
+    confirmColor: '#dc2626',
+    success: async ({ confirm }) => {
+      if (!confirm) return
+      const tenantId = authStore.currentTenant?.tenantId
+      if (!tenantId) {
+        uni.showToast({ title: '请先选择空间', icon: 'none' })
+        return
+      }
+
+      deletingGroupId.value = group.groupId
+      try {
+        await deleteStockProductGroup(tenantId, group.groupId)
+        await loadCategories()
+        uni.showToast({ title: '商品分组已删除', icon: 'success' })
+      } catch (error) {
+        uni.showModal({
+          title: '无法删除分组',
+          content: error instanceof Error ? error.message : '删除失败，请重试',
+          showCancel: false,
+        })
+      } finally {
+        deletingGroupId.value = ''
+      }
+    },
+  })
+}
+
 function confirmSelection() {
+  if (isManagementMode.value) return
   const primary = primaryCategories.value.find(
     (category) => category.groupId === selectedPrimaryId.value,
   )
@@ -335,6 +474,31 @@ function confirmSelection() {
   justify-content: space-between;
   padding: 24rpx 36rpx 12rpx;
   flex-shrink: 0;
+}
+
+.list-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.mode-toggle {
+  min-width: 76rpx;
+  height: 52rpx;
+  padding: 0 16rpx;
+  box-sizing: border-box;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 12rpx;
+  background: #ffffff;
+  color: #374151;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22rpx;
+}
+
+.mode-toggle--hover {
+  background: #f3f4f6;
 }
 
 .list-title {
@@ -409,32 +573,42 @@ function confirmSelection() {
   flex-shrink: 0;
 }
 
-.add-sub-pill {
-  height: 54rpx;
-  padding: 0 18rpx;
-  border-radius: 999rpx;
-  background: #f3f4f6;
+.group-management-actions {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+.group-action,
+.add-sub-button {
+  min-width: 64rpx;
+  height: 52rpx;
+  padding: 0 12rpx;
+  box-sizing: border-box;
+  border-radius: 12rpx;
   border: 1rpx solid #e5e7eb;
+  background: #ffffff;
   color: #374151;
   font-size: 22rpx;
   font-weight: 500;
   display: flex;
   align-items: center;
-  gap: 4rpx;
-  flex-shrink: 0;
+  justify-content: center;
 }
 
-.pill-hover {
-  background: #e5e7eb;
+.group-action--delete {
+  border-color: #fee2e2;
+  color: #dc2626;
 }
 
-.pill-plus {
-  font-size: 24rpx;
-  line-height: 1;
+.add-sub-button {
+  background: #f3f4f6;
 }
 
-.pill-label {
-  line-height: 1;
+.group-action--hover,
+.add-sub-button--hover {
+  opacity: 0.72;
 }
 
 .tree-children {

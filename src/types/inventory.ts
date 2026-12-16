@@ -22,6 +22,7 @@ export interface InventoryItem {
   imageFileId?: string
   quantity: number
   createdBy: string
+  createdByName?: string
   createdAt: number
   updatedAt: number
 }

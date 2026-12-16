@@ -5,8 +5,11 @@ import {
   listStockInventory,
 } from '@/services/stock'
 
-export async function listInventory(tenantId: string): Promise<InventoryItem[]> {
-  const result = await listStockInventory(tenantId)
+export async function listInventory(
+  tenantId: string,
+  warehouse?: string,
+): Promise<InventoryItem[]> {
+  const result = await listStockInventory(tenantId, warehouse)
   return result.items
 }
 

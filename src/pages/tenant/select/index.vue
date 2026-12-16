@@ -73,12 +73,17 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
 import type { StockTenant } from '@/services/stock'
 
 const authStore = useAuthStore()
 const searchQuery = ref('')
 const pendingTenantId = ref(authStore.currentTenant?.tenantId || '')
+
+onShow(() => {
+  pendingTenantId.value = authStore.currentTenant?.tenantId || ''
+})
 
 const filteredTenants = computed(() => {
   const keyword = searchQuery.value.trim().toLocaleLowerCase()

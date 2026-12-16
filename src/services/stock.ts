@@ -200,8 +200,9 @@ export function joinStockTenantByInvite(
 
 export function listStockInventory(
   tenantId: string,
+  warehouse?: string,
 ): Promise<{ items: InventoryItem[] }> {
-  return callStock('listInventory', {}, tenantId)
+  return callStock('listInventory', warehouse ? { warehouse } : {}, tenantId)
 }
 
 export function createStockInventoryItem(
@@ -237,6 +238,21 @@ export function createStockProductGroup(
   return callStock('createProductGroup', { name, parentId }, tenantId)
 }
 
+export function updateStockProductGroup(
+  tenantId: string,
+  groupId: string,
+  name: string,
+): Promise<{ group: StockProductGroup }> {
+  return callStock('updateProductGroup', { groupId, name }, tenantId)
+}
+
+export function deleteStockProductGroup(
+  tenantId: string,
+  groupId: string,
+): Promise<{ deleted: boolean }> {
+  return callStock('deleteProductGroup', { groupId }, tenantId)
+}
+
 export function adjustStockInventoryItem(
   tenantId: string,
   id: string,
@@ -269,6 +285,25 @@ export interface InboundRecordItem {
   quantity: number
   batchNo?: string
   expiryDate?: string
+  requiresExpiry?: boolean
+  productionDate?: string
+  shelfLifeDays?: number
+}
+
+export interface StockBatchAllocation {
+  batchId: string
+  batchNo: string
+  quantity: number
+}
+
+export type OutboundStrategy = 'fifo' | 'expiry' | 'manual'
+
+export interface OutboundRecordItem extends Omit<
+  InboundRecordItem,
+  'batchNo' | 'expiryDate' | 'requiresExpiry' | 'productionDate' | 'shelfLifeDays'
+> {
+  outboundStrategy?: OutboundStrategy
+  batchAllocations?: StockBatchAllocation[]
 }
 
 export function createInboundRecord(
@@ -297,7 +332,7 @@ export function createOutboundRecord(
     warehouse: string
     recorder: string
     recorderId: string
-    items: InboundRecordItem[]
+    items: OutboundRecordItem[]
     imageFileIds: string[]
     notes: string
   },
@@ -312,7 +347,7 @@ export interface StockRecord {
   supplier: string
   warehouse: string
   recorder: string
-  items: InboundRecordItem[]
+  items: (InboundRecordItem | OutboundRecordItem)[]
   totalQuantity: number
   type: 'inbound' | 'outbound'
   status: string
@@ -332,6 +367,9 @@ export interface StockBatch {
   productCode: string
   batchNo: string
   warehouse: string
+  inboundDate: string
+  productionDate: string
+  shelfLifeDays: number
   expiryDate: string
   initialQuantity: number
   remainingQuantity: number

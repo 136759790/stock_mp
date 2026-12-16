@@ -43,6 +43,22 @@
     </view>
 
     <view class="section-heading">
+      <text class="section-title">基础数据</text>
+    </view>
+    <view class="menu-card">
+      <view class="menu-row" @click="openBasicData">
+        <view class="menu-icon blue">
+          <van-icon name="apps-o" size="21px" color="#1f2937" />
+        </view>
+        <text class="menu-title">基础数据设置</text>
+        <view class="menu-trailing">
+          <text class="menu-value">商品分组等</text>
+          <van-icon name="arrow" size="16px" color="#a1a7b0" />
+        </view>
+      </view>
+    </view>
+
+    <view class="section-heading">
       <text class="section-title">外设与说明</text>
     </view>
     <view class="menu-card">
@@ -108,6 +124,10 @@ function openRoleSettings() {
     return
   }
   uni.navigateTo({ url: '/pages/tenant/roles/index' })
+}
+
+function openBasicData() {
+  uni.navigateTo({ url: '/pages/profile/basic-data/index' })
 }
 
 function showComingSoon(title: string) {

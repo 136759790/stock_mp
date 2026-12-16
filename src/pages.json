@@ -70,6 +70,18 @@
       }
     },
     {
+      "path": "pages/product/barcode/index",
+      "style": {
+        "navigationBarTitleText": "条码打印",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
       "path": "pages/product/category/index",
       "style": {
         "navigationBarTitleText": "商品分类",
@@ -150,7 +162,7 @@
       }
     },
     {
-      "path": "pages/stock/product-select/index",
+      "path": "pages/stock/inbound/product-select/index",
       "style": {
         "navigationBarTitleText": "选择商品",
         "navigationBarBackgroundColor": "#ffffff",
@@ -163,9 +175,44 @@
       }
     },
     {
+      "path": "pages/stock/outbound/product-select/index",
+      "style": {
+        "navigationBarTitleText": "选择商品",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-popup": "/wxcomponents/vant/popup/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/outbound/batch-select/index",
+      "style": {
+        "navigationBarTitleText": "选择出库批次",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
+      }
+    },
+    {
       "path": "pages/profile/index",
       "style": {
         "navigationBarTitleText": "我的",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
+      "path": "pages/profile/basic-data/index",
+      "style": {
+        "navigationBarTitleText": "基础数据",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8",
