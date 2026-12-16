@@ -55,6 +55,7 @@ import { listStockBatches, type StockBatch, type StockBatchAllocation } from '@/
 
 const authStore = useAuthStore()
 const productId = ref('')
+const skuId = ref('')
 const productName = ref('')
 const warehouseName = ref('')
 const targetQuantity = ref(0)
@@ -73,6 +74,7 @@ const availableTotal = computed(() =>
 
 onLoad((options) => {
   productId.value = typeof options?.productId === 'string' ? options.productId : ''
+  skuId.value = typeof options?.skuId === 'string' ? decodeOption(options.skuId) : ''
   productName.value = decodeOption(options?.productName)
   warehouseName.value = decodeOption(options?.warehouse)
   const quantity = Number(options?.quantity)
@@ -131,6 +133,7 @@ async function loadBatches(previousAllocations: StockBatchAllocation[]) {
   try {
     const result = await listStockBatches(tenantId, {
       productId: productId.value,
+      ...(skuId.value ? { skuId: skuId.value } : {}),
       warehouse: warehouseName.value,
     })
     batches.value = result.batches
@@ -219,6 +222,7 @@ function confirmSelection() {
     }))
   uni.$emit('stock:outbound-batches-selected', {
     productId: productId.value,
+    ...(skuId.value ? { skuId: skuId.value } : {}),
     quantity: targetQuantity.value,
     allocations,
     applyToCart: applyToCart.value,

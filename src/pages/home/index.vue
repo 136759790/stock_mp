@@ -188,7 +188,12 @@ const authError = ref('')
 const reminderCount = ref(0)
 const todoCount = ref(0)
 
-const itemCount = computed(() => items.value.length)
+const itemCount = computed(() =>
+  items.value.reduce(
+    (sum, item) => sum + (Array.isArray(item.skus) && item.skus.length > 0 ? item.skus.length : 1),
+    0,
+  ),
+)
 const totalQuantity = computed(() =>
   items.value.reduce((sum, item) => sum + item.quantity, 0),
 )

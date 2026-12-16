@@ -1,5 +1,5 @@
 import { cloudService } from '@/services/CloudService'
-import type { InventoryItem, InventoryItemInput } from '@/types/inventory'
+import type { InventoryItem, InventoryItemInput, ProductSku, ProductSkuInput } from '@/types/inventory'
 
 export interface StockUser {
   userId: string
@@ -212,6 +212,14 @@ export function createStockInventoryItem(
   return callStock('createInventoryItem', { ...item }, tenantId)
 }
 
+export function addStockProductSku(
+  tenantId: string,
+  productId: string,
+  sku: ProductSkuInput,
+): Promise<{ item: InventoryItem; sku: ProductSku }> {
+  return callStock('addProductSku', { productId, sku }, tenantId)
+}
+
 export function updateStockInventoryItemImage(
   tenantId: string,
   productId: string,
@@ -279,6 +287,8 @@ export function createStockOption(
 
 export interface InboundRecordItem {
   productId: string
+  skuId?: string
+  skuName?: string
   name: string
   code?: string
   unit?: string
@@ -363,6 +373,8 @@ export function listStockRecords(
 export interface StockBatch {
   batchId: string
   productId: string
+  skuId?: string
+  skuName?: string
   productName: string
   productCode: string
   batchNo: string
@@ -381,7 +393,7 @@ export interface StockBatch {
 
 export function listStockBatches(
   tenantId: string,
-  filters?: { productId?: string; warehouse?: string },
+  filters?: { productId?: string; skuId?: string; warehouse?: string },
 ): Promise<{ batches: StockBatch[] }> {
   return callStock('listStockBatches', filters || {}, tenantId)
 }

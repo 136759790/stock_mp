@@ -98,9 +98,14 @@
 
         <view class="item-main">
           <text class="item-name">{{ item.name }}</text>
-          <text v-if="item.code" class="item-sub">
-            编号：{{ item.code }}
-          </text>
+          <view class="item-meta-row">
+            <text v-if="item.code" class="item-sub">
+              编号：{{ item.code }}
+            </text>
+            <text v-if="item.skus && item.skus.length > 1" class="sku-count-badge">
+              {{ item.skus.length }} 个规格
+            </text>
+          </view>
         </view>
 
         <view class="item-stock">
@@ -181,7 +186,13 @@ const filteredItems = computed(() => {
       !search ||
       item.name.toLocaleLowerCase().includes(search) ||
       (item.code?.toLocaleLowerCase().includes(search) ?? false) ||
-      (item.barcode?.toLocaleLowerCase().includes(search) ?? false)
+      (item.barcode?.toLocaleLowerCase().includes(search) ?? false) ||
+      (item.skus?.some(
+        (sku) =>
+          sku.name.toLocaleLowerCase().includes(search) ||
+          (sku.code?.toLocaleLowerCase().includes(search) ?? false) ||
+          (sku.barcode?.toLocaleLowerCase().includes(search) ?? false),
+      ) ?? false)
     return matchesGroup && matchesSearch
   })
 })
@@ -544,12 +555,29 @@ function getErrorMessage(error: unknown): string {
   white-space: nowrap;
 }
 
+.item-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  min-width: 0;
+}
+
 .item-sub {
   overflow: hidden;
   font-size: 22rpx;
   color: #8b929c;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sku-count-badge {
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  background: #eff6ff;
+  color: #1684fc;
+  font-size: 20rpx;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .item-stock {

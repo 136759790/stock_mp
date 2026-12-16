@@ -34,6 +34,44 @@
         </view>
       </view>
 
+      <view class="section-header-row">
+        <text class="section-title">规格 / SKU</text>
+        <view class="add-sku-btn" hover-class="add-sku-btn--hover" @click="openAddSkuPopup">
+          <text>＋ 添加规格</text>
+        </view>
+      </view>
+      <view class="info-panel sku-panel">
+        <view v-if="item.skus && item.skus.length > 0" class="sku-list">
+          <view
+            v-for="(sku, index) in item.skus"
+            :key="sku.skuId"
+            class="sku-row"
+            :class="{ 'sku-row--divider': index < item.skus.length - 1 }"
+          >
+            <view class="sku-main">
+              <text class="sku-name">{{ sku.name }}</text>
+              <text class="sku-meta">
+                编码：{{ sku.code || '未设置' }} · 条码：{{ sku.barcode || '未设置' }}
+              </text>
+            </view>
+            <view class="sku-right">
+              <text class="sku-qty">{{ formatStock(sku.quantity, item.unit) }}</text>
+              <view
+                v-if="sku.barcode"
+                class="sku-barcode-btn"
+                hover-class="sku-barcode-btn--hover"
+                @click="openSkuBarcodePage(sku)"
+              >
+                <van-icon name="qr" size="16px" color="#4b5563" />
+              </view>
+            </view>
+          </view>
+        </view>
+        <view v-else class="sku-empty-row">
+          <text class="sku-meta">暂无规格记录，点击右上角“＋ 添加规格”</text>
+        </view>
+      </view>
+
       <view class="section-title">基础信息</view>
       <view class="info-panel">
         <van-cell-group :border="false">
@@ -106,16 +144,46 @@
     <van-action-sheet :show="showMoreSheet" :actions="moreActions" cancel-text="取消" close-on-click-action
       close-on-click-overlay @select="handleMoreSelect" @close="showMoreSheet = false"
       @cancel="showMoreSheet = false" />
+
+    <van-popup :show="showAddSkuPopup" position="bottom" round safe-area-inset-bottom @close="showAddSkuPopup = false">
+      <view class="sku-popup">
+        <view class="sku-popup-header">
+          <text class="sku-popup-title">添加规格 / SKU</text>
+          <view class="sku-popup-close" @click="showAddSkuPopup = false">×</view>
+        </view>
+        <view class="sku-popup-form">
+          <van-cell-group :border="false">
+            <van-field label="规格名称" required :border="true" :value="newSkuForm.name" maxlength="40"
+              placeholder="例如：红色 / L、500ml" @change="updateNewSkuField('name', $event)" />
+            <van-field label="规格条码" :border="true" :value="newSkuForm.barcode" maxlength="64"
+              placeholder="可扫码，留空自动生成" @change="updateNewSkuField('barcode', $event)">
+              <template #button>
+                <view class="inline-scan-btn" @click="scanNewSkuBarcode">扫码</view>
+              </template>
+            </van-field>
+            <van-field label="规格编码" :border="false" :value="newSkuForm.code" maxlength="64"
+              placeholder="留空自动生成" @change="updateNewSkuField('code', $event)" />
+          </van-cell-group>
+        </view>
+        <view class="sku-popup-actions">
+          <view class="sku-popup-btn sku-popup-cancel" @click="showAddSkuPopup = false">取消</view>
+          <view class="sku-popup-btn sku-popup-confirm" :class="{ 'is-disabled': addingSku }" @click="submitAddSku">
+            {{ addingSku ? '保存中...' : '保存规格' }}
+          </view>
+        </view>
+      </view>
+    </van-popup>
   </view>
 </template>
 
 <script setup lang="ts">
 import { onLoad } from '@dcloudio/uni-app'
-import { ref } from 'vue'
+import { reactive, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { listInventory } from '@/services/inventory'
+import { addStockProductSku } from '@/services/stock'
 import { cloudService } from '@/services/CloudService'
-import type { InventoryItem } from '@/types/inventory'
+import type { InventoryItem, ProductSku } from '@/types/inventory'
 
 const authStore = useAuthStore()
 const item = ref<InventoryItem | null>(null)
@@ -125,6 +193,13 @@ const errorMessage = ref('')
 const productId = ref('')
 const showAuxiliary = ref(false)
 const showMoreSheet = ref(false)
+const showAddSkuPopup = ref(false)
+const addingSku = ref(false)
+const newSkuForm = reactive({
+  name: '',
+  barcode: '',
+  code: '',
+})
 
 interface MoreAction {
   name: string
@@ -190,10 +265,19 @@ function previewImage() {
 function openBarcodePage() {
   const currentItem = item.value
   if (!currentItem?.barcode) return
+  navigateToBarcode(currentItem.barcode, currentItem.name)
+}
 
+function openSkuBarcodePage(sku: ProductSku) {
+  const currentItem = item.value
+  if (!currentItem || !sku.barcode) return
+  navigateToBarcode(sku.barcode, `${currentItem.name} (${sku.name})`)
+}
+
+function navigateToBarcode(barcode: string, name: string) {
   const key = `product-barcode-${Date.now()}`
   try {
-    uni.setStorageSync(key, { barcode: currentItem.barcode, name: currentItem.name })
+    uni.setStorageSync(key, { barcode, name })
     uni.navigateTo({
       url: `/pages/product/barcode/index?key=${key}`,
       fail: (error) => {
@@ -206,6 +290,67 @@ function openBarcodePage() {
       title: error instanceof Error ? error.message : '无法打开条码打印页',
       icon: 'none',
     })
+  }
+}
+
+function openAddSkuPopup() {
+  newSkuForm.name = ''
+  newSkuForm.barcode = ''
+  newSkuForm.code = ''
+  showAddSkuPopup.value = true
+}
+
+function updateNewSkuField(
+  field: 'name' | 'barcode' | 'code',
+  event: { detail?: string | { value?: string } },
+) {
+  newSkuForm[field] =
+    typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
+}
+
+function scanNewSkuBarcode() {
+  uni.scanCode({
+    onlyFromCamera: false,
+    scanType: ['barCode', 'qrCode'],
+    success(result) {
+      newSkuForm.barcode = result.result.trim()
+    },
+    fail(result) {
+      if (!result.errMsg?.includes('cancel')) {
+        uni.showToast({ title: '扫码失败，请重试', icon: 'none' })
+      }
+    },
+  })
+}
+
+async function submitAddSku() {
+  if (addingSku.value) return
+  const tenantId = authStore.currentTenant?.tenantId
+  const currentItem = item.value
+  if (!tenantId || !currentItem) return
+  const name = newSkuForm.name.trim()
+  if (!name || name.length > 40) {
+    uni.showToast({ title: '请输入 1 至 40 个字符的规格名称', icon: 'none' })
+    return
+  }
+
+  addingSku.value = true
+  try {
+    const result = await addStockProductSku(tenantId, currentItem._id, {
+      name,
+      ...(newSkuForm.barcode.trim() ? { barcode: newSkuForm.barcode.trim() } : {}),
+      ...(newSkuForm.code.trim() ? { code: newSkuForm.code.trim() } : {}),
+    })
+    item.value = result.item
+    showAddSkuPopup.value = false
+    uni.showToast({ title: '规格已添加', icon: 'success' })
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '添加规格失败',
+      icon: 'none',
+    })
+  } finally {
+    addingSku.value = false
   }
 }
 
@@ -365,6 +510,174 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
   color: #1f2937;
   font-size: 28rpx;
   font-weight: 700;
+}
+
+.section-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 28rpx 4rpx 12rpx;
+}
+
+.section-header-row .section-title {
+  margin: 0;
+}
+
+.add-sku-btn {
+  padding: 8rpx 18rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid #d1d5db;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.add-sku-btn--hover {
+  background: #f3f4f6;
+}
+
+.sku-list {
+  padding: 0 24rpx;
+}
+
+.sku-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 20rpx 0;
+}
+
+.sku-row--divider {
+  border-bottom: 1rpx solid #f0f1f3;
+}
+
+.sku-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.sku-name {
+  color: #1f2937;
+  font-size: 27rpx;
+  font-weight: 600;
+}
+
+.sku-meta {
+  color: #8b929c;
+  font-size: 22rpx;
+  word-break: break-all;
+}
+
+.sku-right {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  flex-shrink: 0;
+}
+
+.sku-qty {
+  color: #1f2937;
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+.sku-barcode-btn {
+  width: 52rpx;
+  height: 52rpx;
+  border-radius: 12rpx;
+  background: #f3f4f6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.sku-barcode-btn--hover {
+  background: #e5e7eb;
+}
+
+.sku-empty-row {
+  padding: 24rpx;
+  text-align: center;
+}
+
+.sku-popup {
+  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  background: #ffffff;
+}
+
+.sku-popup-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20rpx;
+}
+
+.sku-popup-title {
+  color: #1f2937;
+  font-size: 30rpx;
+  font-weight: 700;
+}
+
+.sku-popup-close {
+  width: 56rpx;
+  height: 56rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #6b7280;
+  font-size: 38rpx;
+}
+
+.sku-popup-form {
+  border: 1rpx solid #ebedf0;
+  border-radius: 16rpx;
+  overflow: hidden;
+  margin-bottom: 24rpx;
+}
+
+.inline-scan-btn {
+  padding: 6rpx 16rpx;
+  border-radius: 12rpx;
+  background: #f3f4f6;
+  color: #1f2937;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.sku-popup-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr;
+  gap: 16rpx;
+}
+
+.sku-popup-btn {
+  height: 84rpx;
+  border-radius: 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.sku-popup-cancel {
+  border: 1rpx solid #dfe3e8;
+  background: #ffffff;
+  color: #1f2937;
+}
+
+.sku-popup-confirm {
+  background: #1f2937;
+  color: #ffffff;
+}
+
+.sku-popup-confirm.is-disabled {
+  opacity: 0.6;
 }
 
 .info-panel {

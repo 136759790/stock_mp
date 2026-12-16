@@ -37,28 +37,62 @@
           </scroll-view>
         </view>
 
-        <view v-for="(item, index) in filteredItems" :key="item._id" class="product-row" :class="{
+        <view v-for="(item, index) in filteredItems" :key="item._id" class="product-group" :class="{
           'has-divider': index < filteredItems.length - 1,
-          'is-selected': (cart[item._id]?.quantity || 0) > 0,
-        }" hover-class="product-row--hover">
-          <view class="product-main">
-            <view class="product-title-row">
-              <text class="product-name">{{ item.name }}</text>
-              <text v-if="item.unit" class="product-unit">/{{ item.unit }}</text>
+        }">
+          <view class="product-row" :class="{
+            'is-selected': getProductSelectedQuantity(item) > 0,
+          }" hover-class="product-row--hover" @click="isMultiSku(item) ? toggleExpand(item._id) : undefined">
+            <view class="product-main">
+              <view class="product-title-row">
+                <text class="product-name">{{ item.name }}</text>
+                <text v-if="item.unit" class="product-unit">/{{ item.unit }}</text>
+              </view>
+              <text class="product-code">
+                {{ isMultiSku(item) ? `${item.skus?.length} 个规格` : `编号：${item.code || '未设置'}` }}
+              </text>
             </view>
-            <text class="product-code">编号：{{ item.code || '未设置' }}</text>
+
+            <view v-if="isMultiSku(item)" class="multi-sku-trigger">
+              <text v-if="getProductSelectedQuantity(item) > 0" class="multi-selected-badge">
+                已选 {{ getProductSelectedQuantity(item) }}
+              </text>
+              <text v-else class="multi-sku-hint">选规格</text>
+              <van-icon :name="expandedProductIds[item._id] ? 'arrow-down' : 'arrow'" size="14px" color="#6b7280" />
+            </view>
+
+            <view v-else class="stepper">
+              <view class="step-btn" :class="{ 'is-disabled': getEntryQuantity(item._id, item.skus?.[0]?.skuId) <= 0 }"
+                hover-class="step-btn--hover" @click.stop="decrease(item, item.skus?.[0])">
+                <text>−</text>
+              </view>
+              <text class="step-value" :class="{ 'is-active': getEntryQuantity(item._id, item.skus?.[0]?.skuId) > 0 }">
+                {{ getEntryQuantity(item._id, item.skus?.[0]?.skuId) }}
+              </text>
+              <view class="step-btn step-btn--add" hover-class="step-btn--add-hover" @click.stop="increase(item, item.skus?.[0])">
+                <text>＋</text>
+              </view>
+            </view>
           </view>
 
-          <view class="stepper">
-            <view class="step-btn" :class="{ 'is-disabled': (cart[item._id]?.quantity || 0) <= 0 }"
-              hover-class="step-btn--hover" @click="decrease(item)">
-              <text>−</text>
-            </view>
-            <text class="step-value" :class="{ 'is-active': (cart[item._id]?.quantity || 0) > 0 }">
-              {{ cart[item._id]?.quantity || 0 }}
-            </text>
-            <view class="step-btn step-btn--add" hover-class="step-btn--add-hover" @click="increase(item)">
-              <text>＋</text>
+          <view v-if="isMultiSku(item) && expandedProductIds[item._id]" class="sku-sub-list">
+            <view v-for="sku in item.skus" :key="sku.skuId" class="sku-sub-row">
+              <view class="sku-sub-main">
+                <text class="sku-sub-name">{{ sku.name }}</text>
+                <text class="sku-sub-code">{{ sku.code || sku.barcode || '' }}</text>
+              </view>
+              <view class="stepper">
+                <view class="step-btn" :class="{ 'is-disabled': getEntryQuantity(item._id, sku.skuId) <= 0 }"
+                  hover-class="step-btn--hover" @click.stop="decrease(item, sku)">
+                  <text>−</text>
+                </view>
+                <text class="step-value" :class="{ 'is-active': getEntryQuantity(item._id, sku.skuId) > 0 }">
+                  {{ getEntryQuantity(item._id, sku.skuId) }}
+                </text>
+                <view class="step-btn step-btn--add" hover-class="step-btn--add-hover" @click.stop="increase(item, sku)">
+                  <text>＋</text>
+                </view>
+              </view>
             </view>
           </view>
         </view>
@@ -90,10 +124,12 @@ import { onLoad } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
 import { listInventory } from '@/services/inventory'
 import { listStockProductGroups, type StockProductGroup } from '@/services/stock'
-import type { InventoryItem } from '@/types/inventory'
+import type { InventoryItem, ProductSku } from '@/types/inventory'
 
 interface CartEntry {
   productId: string
+  skuId?: string
+  skuName?: string
   name: string
   code?: string
   unit?: string
@@ -111,6 +147,7 @@ const selectedPrimaryId = ref('')
 const selectedSecondaryId = ref('')
 const keyword = ref('')
 const cart = ref<Record<string, CartEntry>>({})
+const expandedProductIds = ref<Record<string, boolean>>({})
 
 const primaryGroups = computed(() => groups.value.filter((group) => !group.parentId))
 const secondaryGroups = computed(() =>
@@ -135,7 +172,13 @@ const filteredItems = computed(() => {
       !search ||
       item.name.toLocaleLowerCase().includes(search) ||
       (item.code?.toLocaleLowerCase().includes(search) ?? false) ||
-      (item.barcode?.toLocaleLowerCase().includes(search) ?? false)
+      (item.barcode?.toLocaleLowerCase().includes(search) ?? false) ||
+      (item.skus?.some(
+        (sku) =>
+          sku.name.toLocaleLowerCase().includes(search) ||
+          (sku.code?.toLocaleLowerCase().includes(search) ?? false) ||
+          (sku.barcode?.toLocaleLowerCase().includes(search) ?? false),
+      ) ?? false)
     return matchesCategory && matchesSearch
   })
 })
@@ -159,8 +202,12 @@ onLoad((pageOptions) => {
           Number.isSafeInteger(entry.quantity) &&
           entry.quantity > 0
         ) {
-          cart.value[entry.productId] = {
+          const skuId = typeof entry.skuId === 'string' ? entry.skuId : undefined
+          const key = getCartKey(entry.productId, skuId)
+          cart.value[key] = {
             productId: entry.productId,
+            ...(skuId ? { skuId } : {}),
+            ...(typeof entry.skuName === 'string' ? { skuName: entry.skuName } : {}),
             name: entry.name,
             code: typeof entry.code === 'string' ? entry.code : undefined,
             unit: typeof entry.unit === 'string' ? entry.unit : undefined,
@@ -169,6 +216,9 @@ onLoad((pageOptions) => {
             expiryDate: typeof entry.expiryDate === 'string' ? entry.expiryDate : undefined,
             productionDate: typeof entry.productionDate === 'string' ? entry.productionDate : undefined,
             shelfLifeDays: Number.isSafeInteger(entry.shelfLifeDays) ? entry.shelfLifeDays : undefined,
+          }
+          if (skuId) {
+            expandedProductIds.value[entry.productId] = true
           }
         }
       }
@@ -211,26 +261,51 @@ function selectSecondary(groupId: string) {
   selectedSecondaryId.value = groupId
 }
 
-function increase(item: InventoryItem) {
-  const current = cart.value[item._id]?.quantity || 0
-  const existing = cart.value[item._id]
-  cart.value[item._id] = {
+function getCartKey(productId: string, skuId?: string) {
+  return skuId ? `${productId}::${skuId}` : productId
+}
+
+function isMultiSku(item: InventoryItem) {
+  return Array.isArray(item.skus) && item.skus.length > 1
+}
+
+function toggleExpand(productId: string) {
+  expandedProductIds.value[productId] = !expandedProductIds.value[productId]
+}
+
+function getEntryQuantity(productId: string, skuId?: string) {
+  return cart.value[getCartKey(productId, skuId)]?.quantity || 0
+}
+
+function getProductSelectedQuantity(item: InventoryItem) {
+  return Object.values(cart.value)
+    .filter((entry) => entry.productId === item._id)
+    .reduce((total, entry) => total + entry.quantity, 0)
+}
+
+function increase(item: InventoryItem, sku?: ProductSku) {
+  const key = getCartKey(item._id, sku?.skuId)
+  const current = cart.value[key]?.quantity || 0
+  const existing = cart.value[key]
+  cart.value[key] = {
     ...existing,
     productId: item._id,
+    ...(sku?.skuId ? { skuId: sku.skuId, skuName: sku.name } : {}),
     name: item.name,
-    code: item.code,
+    code: sku?.code || item.code,
     unit: item.unit,
     quantity: current + 1,
     requiresExpiry: item.requiresExpiry === true,
   }
 }
 
-function decrease(item: InventoryItem) {
-  const current = cart.value[item._id]?.quantity || 0
+function decrease(item: InventoryItem, sku?: ProductSku) {
+  const key = getCartKey(item._id, sku?.skuId)
+  const current = cart.value[key]?.quantity || 0
   if (current <= 1) {
-    delete cart.value[item._id]
+    delete cart.value[key]
   } else {
-    cart.value[item._id] = { ...cart.value[item._id], quantity: current - 1 }
+    cart.value[key] = { ...cart.value[key], quantity: current - 1 }
   }
 }
 
@@ -319,6 +394,68 @@ function completeSelection() {
   min-width: 0;
   background: #ffffff;
   box-sizing: border-box;
+}
+
+.product-group.has-divider {
+  border-bottom: 1rpx solid #f0f1f3;
+}
+
+.multi-sku-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+.multi-sku-hint {
+  color: #6b7280;
+  font-size: 24rpx;
+}
+
+.multi-selected-badge {
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
+  background: #eff6ff;
+  color: #1684fc;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.sku-sub-list {
+  background: #f9fafb;
+  padding: 4rpx 24rpx 12rpx 36rpx;
+  border-top: 1rpx solid #f0f1f3;
+}
+
+.sku-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 14rpx 0;
+}
+
+.sku-sub-row + .sku-sub-row {
+  border-top: 1rpx solid #eef0f3;
+}
+
+.sku-sub-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.sku-sub-name {
+  color: #1f2937;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.sku-sub-code {
+  color: #8b929c;
+  font-size: 21rpx;
 }
 
 .secondary-list {

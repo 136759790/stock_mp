@@ -38,11 +38,14 @@
         <text class="goods-empty-desc">可扫码添加，或手动选择商品</text>
       </view>
       <view v-else class="goods-list">
-        <view v-for="(goodsItem, index) in goods" :key="goodsItem.productId"
+        <view v-for="(goodsItem, index) in goods" :key="goodsItem.skuId ? `${goodsItem.productId}::${goodsItem.skuId}` : goodsItem.productId"
           class="goods-row" :class="{ 'has-divider': index < goods.length - 1 }"
           hover-class="goods-row--hover" @click="openProductSelect()">
           <view class="goods-main">
-            <text class="goods-name">{{ goodsItem.name }}</text>
+            <view class="goods-title-line">
+              <text class="goods-name">{{ goodsItem.name }}</text>
+              <text v-if="goodsItem.skuName && goodsItem.skuName !== '默认'" class="goods-sku-tag">{{ goodsItem.skuName }}</text>
+            </view>
             <text class="goods-code">编号：{{ goodsItem.code || '未设置' }}</text>
           </view>
           <view class="goods-selection">
@@ -194,13 +197,13 @@ function handleOptionSelected(payload: {
   }
 }
 
-function openProductSelect(productId = '', addOne = false) {
+function openProductSelect(productId = '', addOne = false, skuId = '') {
   if (!warehouseName.value) {
     uni.showToast({ title: '请先选择出货仓库', icon: 'none' })
     return
   }
   uni.navigateTo({
-    url: `/pages/stock/outbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}&warehouse=${encodeURIComponent(warehouseName.value)}${productId ? `&productId=${encodeURIComponent(productId)}&addOne=${addOne ? '1' : '0'}` : ''}`,
+    url: `/pages/stock/outbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}&warehouse=${encodeURIComponent(warehouseName.value)}${productId ? `&productId=${encodeURIComponent(productId)}&addOne=${addOne ? '1' : '0'}${skuId ? `&skuId=${encodeURIComponent(skuId)}` : ''}` : ''}`,
   })
 }
 
@@ -228,12 +231,28 @@ async function scanAdd() {
       if (!tenantId) return
       try {
         const items = await listInventory(tenantId)
-        const found = items.find((item) => item.barcode === barcode || item.code === barcode)
-        if (!found) {
+        let matchedProduct: (typeof items)[number] | undefined
+        let matchedSku: NonNullable<(typeof items)[number]['skus']>[number] | undefined
+        for (const item of items) {
+          const skuMatch = item.skus?.find(
+            (sku) => sku.barcode === barcode || sku.code === barcode,
+          )
+          if (skuMatch) {
+            matchedProduct = item
+            matchedSku = skuMatch
+            break
+          }
+          if (item.barcode === barcode || item.code === barcode) {
+            matchedProduct = item
+            matchedSku = item.skus?.length === 1 ? item.skus[0] : undefined
+            break
+          }
+        }
+        if (!matchedProduct) {
           uni.showToast({ title: '未找到该商品条码', icon: 'none' })
           return
         }
-        openProductSelect(found._id, true)
+        openProductSelect(matchedProduct._id, true, matchedSku?.skuId || '')
       } catch (error) {
         uni.showToast({ title: error instanceof Error ? error.message : '扫码添加失败', icon: 'none' })
       }
@@ -350,6 +369,8 @@ async function save() {
 .goods-row { min-height: 112rpx; display: flex; align-items: center; justify-content: space-between; gap: 16rpx; }
 .goods-row.has-divider { border-bottom: 1rpx solid #f0f1f3; }
 .goods-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 6rpx; }
+.goods-title-line { display: flex; align-items: center; gap: 8rpx; min-width: 0; }
+.goods-sku-tag { padding: 2rpx 10rpx; border-radius: 8rpx; background: #f3f4f6; color: #4b5563; font-size: 20rpx; font-weight: 600; flex-shrink: 0; }
 .goods-name { overflow: hidden; color: #1f2937; font-size: 27rpx; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .goods-code { color: #8b929c; font-size: 21rpx; }
 .goods-row--hover { background: #f9fafb; }

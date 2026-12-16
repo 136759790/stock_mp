@@ -48,11 +48,12 @@
       </view>
 
       <view v-else class="goods-list">
-        <view v-for="(goodsItem, index) in goods" :key="goodsItem.productId" class="goods-row"
+        <view v-for="(goodsItem, index) in goods" :key="goodsItem.skuId ? `${goodsItem.productId}::${goodsItem.skuId}` : goodsItem.productId" class="goods-row"
           :class="{ 'has-divider': index < goods.length - 1 }">
           <view class="goods-main">
             <view class="goods-title-line">
               <text class="goods-name">{{ goodsItem.name }}</text>
+              <text v-if="goodsItem.skuName && goodsItem.skuName !== '默认'" class="goods-sku-tag">{{ goodsItem.skuName }}</text>
               <text v-if="goodsItem.unit" class="goods-unit">/{{ goodsItem.unit }}</text>
             </view>
             <text class="goods-code">编号：{{ goodsItem.code || '未设置' }}</text>
@@ -321,24 +322,47 @@ async function scanAdd() {
       if (!tenantId) return
       try {
         const items = await listInventory(tenantId)
-        const found = items.find((item) =>
-          item.barcode === barcode || item.code === barcode,
-        )
-        if (!found) {
+        let matchedProduct: (typeof items)[number] | undefined
+        let matchedSku: NonNullable<(typeof items)[number]['skus']>[number] | undefined
+        for (const item of items) {
+          const skuMatch = item.skus?.find(
+            (sku) => sku.barcode === barcode || sku.code === barcode,
+          )
+          if (skuMatch) {
+            matchedProduct = item
+            matchedSku = skuMatch
+            break
+          }
+          if (item.barcode === barcode || item.code === barcode) {
+            matchedProduct = item
+            matchedSku = item.skus?.length === 1 ? item.skus[0] : undefined
+            break
+          }
+        }
+        if (!matchedProduct) {
           uni.showToast({ title: '未找到该商品条码', icon: 'none' })
           return
         }
-        const existing = goods.value.find((item) => item.productId === found._id)
+        if (matchedProduct.skus && matchedProduct.skus.length > 1 && !matchedSku) {
+          uni.showToast({ title: '该商品有多个规格，请手动选择规格', icon: 'none' })
+          openProductSelect()
+          return
+        }
+        const skuId = matchedSku?.skuId
+        const existing = goods.value.find(
+          (item) => item.productId === matchedProduct._id && (item.skuId || '') === (skuId || ''),
+        )
         if (existing) {
           existing.quantity += 1
         } else {
           goods.value.push({
-            productId: found._id,
-            name: found.name,
-            code: found.code,
-            unit: found.unit,
+            productId: matchedProduct._id,
+            ...(skuId ? { skuId, skuName: matchedSku?.name } : {}),
+            name: matchedProduct.name,
+            code: matchedSku?.code || matchedProduct.code,
+            unit: matchedProduct.unit,
             quantity: 1,
-            requiresExpiry: found.requiresExpiry === true,
+            requiresExpiry: matchedProduct.requiresExpiry === true,
           })
         }
       } catch (error) {
@@ -738,6 +762,16 @@ async function save() {
   font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.goods-sku-tag {
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  background: #f3f4f6;
+  color: #4b5563;
+  font-size: 20rpx;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .goods-unit {

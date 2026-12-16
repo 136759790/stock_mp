@@ -35,6 +35,106 @@ function getShanghaiDatePrefix(timestamp = Date.now()) {
   return `${year}${month}${day}`;
 }
 
+function createSkuId() {
+  return `sku_${crypto.randomBytes(6).toString("hex")}`;
+}
+
+async function isBarcodeTaken(tenantId, barcode, reservedBarcodes = new Set()) {
+  if (!barcode) return false;
+  if (reservedBarcodes.has(barcode)) return true;
+  const duplicate = await db
+    .collection(ITEM_COLLECTION)
+    .where(
+      _.and([
+        { tenantId },
+        _.or([{ barcode }, { "skus.barcode": barcode }]),
+      ]),
+    )
+    .limit(1)
+    .get();
+  return duplicate.data.length > 0;
+}
+
+async function isCodeTaken(tenantId, code, reservedCodes = new Set()) {
+  if (!code) return false;
+  if (reservedCodes.has(code)) return true;
+  const duplicate = await db
+    .collection(ITEM_COLLECTION)
+    .where(
+      _.and([
+        { tenantId },
+        _.or([{ code }, { "skus.code": code }]),
+      ]),
+    )
+    .limit(1)
+    .get();
+  return duplicate.data.length > 0;
+}
+
+async function generateUniqueBarcode(tenantId, reservedBarcodes = new Set()) {
+  const datePrefix = getShanghaiDatePrefix();
+  const existingItems = await getAllQueryData(
+    db
+      .collection(ITEM_COLLECTION)
+      .where({ tenantId })
+      .field({ barcode: true, "skus.barcode": true }),
+  );
+  let sequence = 1;
+  const recordBarcode = (candidate) => {
+    if (
+      typeof candidate === "string" &&
+      candidate.startsWith(datePrefix) &&
+      /^\d{4}$/.test(candidate.slice(datePrefix.length))
+    ) {
+      const seq = Number(candidate.slice(datePrefix.length));
+      if (Number.isSafeInteger(seq)) {
+        sequence = Math.max(sequence, seq + 1);
+      }
+    }
+  };
+  for (const item of existingItems) {
+    recordBarcode(item.barcode);
+    if (Array.isArray(item.skus)) {
+      for (const sku of item.skus) {
+        recordBarcode(sku && sku.barcode);
+      }
+    }
+  }
+  for (const reserved of reservedBarcodes) {
+    recordBarcode(reserved);
+  }
+
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (sequence > 9999) {
+      throw new Error("今日商品条码已达到生成上限");
+    }
+    const candidate = `${datePrefix}${String(sequence).padStart(4, "0")}`;
+    const taken = await isBarcodeTaken(tenantId, candidate, reservedBarcodes);
+    if (!taken) {
+      reservedBarcodes.add(candidate);
+      return candidate;
+    }
+    sequence += 1;
+  }
+  throw new Error("生成商品条码失败，请重试");
+}
+
+function parseOptionalPrice(value, label) {
+  if (value === undefined || value === null || value === "") {
+    return { provided: false, value: undefined };
+  }
+  const num = typeof value === "number" ? value : Number(value);
+  if (
+    !Number.isFinite(num) ||
+    num < 0 ||
+    num > 999999999.99 ||
+    Math.abs(num * 100 - Math.round(num * 100)) > 1e-8
+  ) {
+    return { error: `${label}格式无效或最多保留两位小数` };
+  }
+  return { provided: true, value: Math.round(num * 100) / 100 };
+}
+
 async function ensureCollection(collectionName) {
   try {
     await db.collection(collectionName).limit(1).get();
@@ -784,10 +884,13 @@ async function handleInventoryAction(action, event, openid) {
     await ensureCollection(BATCH_COLLECTION);
     const productId =
       typeof data.productId === "string" ? data.productId.trim() : "";
+    const skuId =
+      typeof data.skuId === "string" ? data.skuId.trim() : "";
     const warehouse =
       typeof data.warehouse === "string" ? data.warehouse.trim() : "";
     let query = db.collection(BATCH_COLLECTION).where({ tenantId });
     if (productId) query = query.where({ productId });
+    if (skuId) query = query.where({ skuId });
     if (warehouse) query = query.where({ warehouse });
     const batchData = await getAllQueryData(
       query.orderBy("createdAt", "desc"),
@@ -795,6 +898,8 @@ async function handleInventoryAction(action, event, openid) {
     const batches = batchData.map((batch) => ({
       batchId: batch._id,
       productId: batch.productId,
+      skuId: batch.skuId || "",
+      skuName: batch.skuName || "",
       productName: batch.productName || "",
       productCode: batch.productCode || "",
       batchNo: batch.batchNo || "",
@@ -838,18 +943,31 @@ async function handleInventoryAction(action, event, openid) {
         .orderBy("createdAt", "desc"),
     );
     const quantitiesByProduct = new Map();
+    const quantitiesBySku = new Map();
     for (const batch of batches) {
       if (batch.status && batch.status !== "active") continue;
-      const current = quantitiesByProduct.get(batch.productId) || 0;
+      const qty = Number(batch.remainingQuantity || 0);
       quantitiesByProduct.set(
         batch.productId,
-        current + Number(batch.remainingQuantity || 0),
+        (quantitiesByProduct.get(batch.productId) || 0) + qty,
       );
+      if (batch.skuId) {
+        const skuKey = `${batch.productId}::${batch.skuId}`;
+        quantitiesBySku.set(skuKey, (quantitiesBySku.get(skuKey) || 0) + qty);
+      }
     }
     return success({
       items: result.data.map((item) => ({
         ...item,
         quantity: quantitiesByProduct.get(item._id) || 0,
+        ...(Array.isArray(item.skus)
+          ? {
+              skus: item.skus.map((sku) => ({
+                ...sku,
+                quantity: quantitiesBySku.get(`${item._id}::${sku.skuId}`) || 0,
+              })),
+            }
+          : {}),
       })),
     });
   }
@@ -1168,69 +1286,24 @@ async function handleInventoryAction(action, event, openid) {
       groupName = group.name;
     }
 
-    if (!barcode) {
-      const datePrefix = getShanghaiDatePrefix();
-      const todayResult = await db
-        .collection(ITEM_COLLECTION)
-        .where({
-          tenantId,
-          barcode: db.RegExp({ regexp: `^${datePrefix}\\d{4}$` }),
-        })
-        .field({ barcode: true })
-        .limit(1000)
-        .get();
-      let sequence = 1;
-      for (const existingItem of todayResult.data || []) {
-        const existingSequence = Number(
-          typeof existingItem.barcode === "string"
-            ? existingItem.barcode.slice(datePrefix.length)
-            : "",
-        );
-        if (Number.isSafeInteger(existingSequence)) {
-          sequence = Math.max(sequence, existingSequence + 1);
-        }
-      }
+    const reservedBarcodes = new Set();
+    const reservedCodes = new Set();
 
-      for (let attempt = 0; attempt < 100; attempt += 1) {
-        if (sequence > 9999) {
-          throw new Error("今日商品条码已达到生成上限");
-        }
-        const candidate = `${datePrefix}${String(sequence).padStart(4, "0")}`;
-        const duplicate = await db
-          .collection(ITEM_COLLECTION)
-          .where({ tenantId, barcode: candidate })
-          .limit(1)
-          .get();
-        if (duplicate.data.length === 0) {
-          barcode = candidate;
-          break;
-        }
-        sequence += 1;
-      }
-      if (!barcode) {
-        throw new Error("生成商品条码失败，请重试");
-      }
+    if (!barcode) {
+      barcode = await generateUniqueBarcode(tenantId, reservedBarcodes);
     } else {
-      const duplicate = await db
-        .collection(ITEM_COLLECTION)
-        .where({ tenantId, barcode })
-        .limit(1)
-        .get();
-      if (duplicate.data.length > 0) {
+      if (await isBarcodeTaken(tenantId, barcode, reservedBarcodes)) {
         return failure(409, "该商品条码已存在");
       }
+      reservedBarcodes.add(barcode);
     }
 
     let code = typeof itemFields.code === "string" ? itemFields.code.trim() : "";
     if (code) {
-      const duplicateCode = await db
-        .collection(ITEM_COLLECTION)
-        .where({ tenantId, code })
-        .limit(1)
-        .get();
-      if (duplicateCode.data.length > 0) {
+      if (await isCodeTaken(tenantId, code, reservedCodes)) {
         return failure(409, "该商品编码已存在");
       }
+      reservedCodes.add(code);
     } else {
       const existingItems = await db
         .collection(ITEM_COLLECTION)
@@ -1251,13 +1324,9 @@ async function handleInventoryAction(action, event, openid) {
 
       for (let sequence = maxSequence + 1; sequence < maxSequence + 1001; sequence += 1) {
         const candidate = `SP${String(sequence).padStart(3, "0")}`;
-        const duplicateCode = await db
-          .collection(ITEM_COLLECTION)
-          .where({ tenantId, code: candidate })
-          .limit(1)
-          .get();
-        if (duplicateCode.data.length === 0) {
+        if (!(await isCodeTaken(tenantId, candidate, reservedCodes))) {
           code = candidate;
+          reservedCodes.add(code);
           break;
         }
       }
@@ -1266,6 +1335,114 @@ async function handleInventoryAction(action, event, openid) {
       }
     }
     itemFields.code = code;
+
+    const skus = [];
+    if (data.skus !== undefined) {
+      if (!Array.isArray(data.skus)) {
+        return failure(400, "商品规格格式无效");
+      }
+      if (data.skus.length > 50) {
+        return failure(400, "单个商品最多可添加 50 个规格");
+      }
+      const skuNames = new Set();
+      for (let index = 0; index < data.skus.length; index += 1) {
+        const rawSku = data.skus[index];
+        if (!rawSku || typeof rawSku !== "object") {
+          return failure(400, "商品规格信息无效");
+        }
+        const skuName = typeof rawSku.name === "string" ? rawSku.name.trim() : "";
+        if (!skuName || skuName.length > 40) {
+          return failure(400, "规格名称长度须为 1 至 40 个字符");
+        }
+        const normalizedSkuName = skuName.toLocaleLowerCase();
+        if (skuNames.has(normalizedSkuName)) {
+          return failure(409, `规格名称重复：${skuName}`);
+        }
+        skuNames.add(normalizedSkuName);
+
+        let skuCode = typeof rawSku.code === "string" ? rawSku.code.trim() : "";
+        if (skuCode.length > 64) {
+          return failure(400, `规格 ${skuName} 的编码最多可输入 64 个字符`);
+        }
+        if (skuCode) {
+          if (await isCodeTaken(tenantId, skuCode, reservedCodes)) {
+            return failure(409, `规格编码已存在：${skuCode}`);
+          }
+          reservedCodes.add(skuCode);
+        } else if (data.skus.length === 1) {
+          skuCode = code;
+        } else {
+          let seq = index + 1;
+          while (true) {
+            const candidate = `${code}-${String(seq).padStart(2, "0")}`;
+            if (!(await isCodeTaken(tenantId, candidate, reservedCodes))) {
+              skuCode = candidate;
+              reservedCodes.add(skuCode);
+              break;
+            }
+            seq += 1;
+          }
+        }
+
+        let skuBarcode =
+          typeof rawSku.barcode === "string" ? rawSku.barcode.trim() : "";
+        if (skuBarcode.length > 64) {
+          return failure(400, `规格 ${skuName} 的条码最多可输入 64 个字符`);
+        }
+        if (skuBarcode) {
+          if (await isBarcodeTaken(tenantId, skuBarcode, reservedBarcodes)) {
+            return failure(409, `规格条码已存在：${skuBarcode}`);
+          }
+          reservedBarcodes.add(skuBarcode);
+        } else if (data.skus.length === 1) {
+          skuBarcode = barcode;
+        } else {
+          skuBarcode = await generateUniqueBarcode(tenantId, reservedBarcodes);
+        }
+
+        const skuPurchase = parseOptionalPrice(rawSku.purchasePrice, `规格 ${skuName} 入库参考价`);
+        if (skuPurchase.error) return failure(400, skuPurchase.error);
+        const skuSale = parseOptionalPrice(rawSku.salePrice, `规格 ${skuName} 出库参考价`);
+        if (skuSale.error) return failure(400, skuSale.error);
+
+        const resolvedPurchase = skuPurchase.provided
+          ? skuPurchase.value
+          : itemFields.purchasePrice;
+        const resolvedSale = skuSale.provided
+          ? skuSale.value
+          : itemFields.salePrice;
+
+        skus.push({
+          skuId: createSkuId(),
+          name: skuName,
+          code: skuCode,
+          barcode: skuBarcode,
+          ...(resolvedPurchase !== undefined ? { purchasePrice: resolvedPurchase } : {}),
+          ...(resolvedSale !== undefined ? { salePrice: resolvedSale } : {}),
+          lowStockThreshold,
+          ...(highStockThreshold !== undefined ? { highStockThreshold } : {}),
+          quantity: 0,
+        });
+      }
+    }
+
+    if (skus.length === 0) {
+      skus.push({
+        skuId: createSkuId(),
+        name: itemFields.specification || "默认",
+        code,
+        barcode,
+        ...(itemFields.purchasePrice !== undefined
+          ? { purchasePrice: itemFields.purchasePrice }
+          : {}),
+        ...(itemFields.salePrice !== undefined
+          ? { salePrice: itemFields.salePrice }
+          : {}),
+        lowStockThreshold,
+        ...(highStockThreshold !== undefined ? { highStockThreshold } : {}),
+        quantity: 0,
+      });
+    }
 
     const createdByName = await getCreatedByName(openid);
     const now = Date.now();
@@ -1278,6 +1455,7 @@ async function handleInventoryAction(action, event, openid) {
       groupId,
       groupName,
       ...itemFields,
+      skus,
       requiresExpiry,
       lowStockThreshold,
       ...(highStockThreshold !== undefined ? { highStockThreshold } : {}),
@@ -1288,6 +1466,114 @@ async function handleInventoryAction(action, event, openid) {
     };
     const result = await db.collection(ITEM_COLLECTION).add({ data: item });
     return success({ item: { _id: result._id, ...item } }, "商品创建成功");
+  }
+
+  if (action === "addProductSku") {
+    const productId =
+      typeof data.productId === "string" ? data.productId.trim() : "";
+    const rawSku = data.sku && typeof data.sku === "object" ? data.sku : {};
+    if (!productId) {
+      return failure(400, "商品 ID 无效");
+    }
+    const skuName = typeof rawSku.name === "string" ? rawSku.name.trim() : "";
+    if (!skuName || skuName.length > 40) {
+      return failure(400, "规格名称长度须为 1 至 40 个字符");
+    }
+
+    const itemResult = await db
+      .collection(ITEM_COLLECTION)
+      .where({ _id: productId, tenantId })
+      .limit(1)
+      .get();
+    const existing = itemResult.data[0];
+    if (!existing) {
+      return failure(404, "商品不存在");
+    }
+
+    const existingSkus = Array.isArray(existing.skus) ? existing.skus : [];
+    if (existingSkus.length >= 50) {
+      return failure(400, "单个商品最多可添加 50 个规格");
+    }
+    if (
+      existingSkus.some(
+        (sku) =>
+          typeof sku.name === "string" &&
+          sku.name.toLocaleLowerCase() === skuName.toLocaleLowerCase(),
+      )
+    ) {
+      return failure(409, `规格名称已存在：${skuName}`);
+    }
+
+    let skuCode = typeof rawSku.code === "string" ? rawSku.code.trim() : "";
+    if (skuCode.length > 64) {
+      return failure(400, "规格编码最多可输入 64 个字符");
+    }
+    if (skuCode) {
+      if (await isCodeTaken(tenantId, skuCode)) {
+        return failure(409, `规格编码已存在：${skuCode}`);
+      }
+    } else {
+      const prefix = existing.code || "SKU";
+      let seq = existingSkus.length + 1;
+      while (true) {
+        const candidate = `${prefix}-${String(seq).padStart(2, "0")}`;
+        if (!(await isCodeTaken(tenantId, candidate))) {
+          skuCode = candidate;
+          break;
+        }
+        seq += 1;
+      }
+    }
+
+    let skuBarcode =
+      typeof rawSku.barcode === "string" ? rawSku.barcode.trim() : "";
+    if (skuBarcode.length > 64) {
+      return failure(400, "规格条码最多可输入 64 个字符");
+    }
+    if (skuBarcode) {
+      if (await isBarcodeTaken(tenantId, skuBarcode)) {
+        return failure(409, `规格条码已存在：${skuBarcode}`);
+      }
+    } else {
+      skuBarcode = await generateUniqueBarcode(tenantId);
+    }
+
+    const skuPurchase = parseOptionalPrice(rawSku.purchasePrice, "入库参考价");
+    if (skuPurchase.error) return failure(400, skuPurchase.error);
+    const skuSale = parseOptionalPrice(rawSku.salePrice, "出库参考价");
+    if (skuSale.error) return failure(400, skuSale.error);
+
+    const newSku = {
+      skuId: createSkuId(),
+      name: skuName,
+      code: skuCode,
+      barcode: skuBarcode,
+      ...(skuPurchase.provided
+        ? { purchasePrice: skuPurchase.value }
+        : existing.purchasePrice !== undefined
+          ? { purchasePrice: existing.purchasePrice }
+          : {}),
+      ...(skuSale.provided
+        ? { salePrice: skuSale.value }
+        : existing.salePrice !== undefined
+          ? { salePrice: existing.salePrice }
+          : {}),
+      lowStockThreshold: existing.lowStockThreshold ?? 1,
+      ...(existing.highStockThreshold !== undefined
+        ? { highStockThreshold: existing.highStockThreshold }
+        : {}),
+      quantity: 0,
+    };
+
+    const nextSkus = [...existingSkus, newSku];
+    const updatedAt = Date.now();
+    await db.collection(ITEM_COLLECTION).doc(existing._id).update({
+      data: { skus: nextSkus, updatedAt },
+    });
+    return success(
+      { item: { ...existing, skus: nextSkus, updatedAt }, sku: newSku },
+      "规格添加成功",
+    );
   }
 
   if (action === "updateInventoryItemImage") {
@@ -1681,6 +1967,9 @@ async function handleInventoryAction(action, event, openid) {
     for (const item of items) {
       const productId =
         typeof item.productId === "string" ? item.productId.trim() : "";
+      const skuId = typeof item.skuId === "string" ? item.skuId.trim() : "";
+      const skuName =
+        typeof item.skuName === "string" ? item.skuName.trim() : "";
       const quantity = Number(item.quantity);
       const name = typeof item.name === "string" ? item.name.trim() : "";
       const code = typeof item.code === "string" ? item.code.trim() : "";
@@ -1712,6 +2001,8 @@ async function handleInventoryAction(action, event, openid) {
       }
       normalizedItems.push({
         productId,
+        ...(skuId ? { skuId } : {}),
+        ...(skuName ? { skuName } : {}),
         name,
         code,
         unit,
@@ -1757,9 +2048,40 @@ async function handleInventoryAction(action, event, openid) {
             return failure(400, `商品${entry.name}的到期日期与生产日期和保质期不一致`);
           }
         }
-        const quantity = existing.quantity + entry.quantity;
+
+        const updatePayload = {
+          quantity: existing.quantity + entry.quantity,
+          updatedAt: Date.now(),
+        };
+        if (Array.isArray(existing.skus) && existing.skus.length > 0) {
+          let targetSkuIndex = -1;
+          if (entry.skuId) {
+            targetSkuIndex = existing.skus.findIndex(
+              (sku) => sku.skuId === entry.skuId,
+            );
+            if (targetSkuIndex === -1) {
+              await transaction.rollback();
+              return failure(404, `商品规格不存在：${entry.name}`);
+            }
+          } else if (existing.skus.length === 1) {
+            targetSkuIndex = 0;
+          } else {
+            await transaction.rollback();
+            return failure(400, `请选择${entry.name}的规格`);
+          }
+          const targetSku = existing.skus[targetSkuIndex];
+          entry.skuId = targetSku.skuId;
+          entry.skuName = entry.skuName || targetSku.name;
+          entry.code = entry.code || targetSku.code || existing.code || "";
+          updatePayload.skus = existing.skus.map((sku, idx) =>
+            idx === targetSkuIndex
+              ? { ...sku, quantity: Number(sku.quantity || 0) + entry.quantity }
+              : sku,
+          );
+        }
+
         await transaction.collection(ITEM_COLLECTION).doc(existing._id).update({
-          data: { quantity, updatedAt: Date.now() },
+          data: updatePayload,
         });
       }
 
@@ -1804,6 +2126,8 @@ async function handleInventoryAction(action, event, openid) {
           data: {
             tenantId,
             productId: entry.productId,
+            skuId: entry.skuId || "",
+            skuName: entry.skuName || "",
             productName: entry.name,
             productCode: entry.code,
             batchNo,
@@ -1884,6 +2208,9 @@ async function handleInventoryAction(action, event, openid) {
     for (const item of items) {
       const productId =
         typeof item.productId === "string" ? item.productId.trim() : "";
+      const skuId = typeof item.skuId === "string" ? item.skuId.trim() : "";
+      const skuName =
+        typeof item.skuName === "string" ? item.skuName.trim() : "";
       const quantity = Number(item.quantity);
       const name = typeof item.name === "string" ? item.name.trim() : "";
       const code = typeof item.code === "string" ? item.code.trim() : "";
@@ -1900,6 +2227,8 @@ async function handleInventoryAction(action, event, openid) {
       }
       const normalizedItem = {
         productId,
+        ...(skuId ? { skuId } : {}),
+        ...(skuName ? { skuName } : {}),
         name,
         code,
         unit,
@@ -1962,15 +2291,53 @@ async function handleInventoryAction(action, event, openid) {
           return failure(409, `库存不足：${entry.name}`);
         }
 
+        let updatedSkus;
+        if (Array.isArray(existing.skus) && existing.skus.length > 0) {
+          let targetSkuIndex = -1;
+          if (entry.skuId) {
+            targetSkuIndex = existing.skus.findIndex(
+              (sku) => sku.skuId === entry.skuId,
+            );
+            if (targetSkuIndex === -1) {
+              await transaction.rollback();
+              return failure(404, `商品规格不存在：${entry.name}`);
+            }
+          } else if (existing.skus.length === 1) {
+            targetSkuIndex = 0;
+          } else {
+            await transaction.rollback();
+            return failure(400, `请选择${entry.name}的规格`);
+          }
+          const targetSku = existing.skus[targetSkuIndex];
+          entry.skuId = targetSku.skuId;
+          entry.skuName = entry.skuName || targetSku.name;
+          entry.code = entry.code || targetSku.code || existing.code || "";
+          const skuRemaining = Number(targetSku.quantity || 0) - entry.quantity;
+          if (skuRemaining < 0) {
+            await transaction.rollback();
+            return failure(
+              409,
+              `库存不足：${entry.name}${targetSku.name ? ` (${targetSku.name})` : ""}`,
+            );
+          }
+          updatedSkus = existing.skus.map((sku, idx) =>
+            idx === targetSkuIndex ? { ...sku, quantity: skuRemaining } : sku,
+          );
+        }
+
+        const batchWhere = {
+          tenantId,
+          productId: entry.productId,
+          warehouse,
+          status: "active",
+          remainingQuantity: _.gt(0),
+        };
+        if (entry.skuId) {
+          batchWhere.skuId = entry.skuId;
+        }
         const batchResult = await transaction
           .collection(BATCH_COLLECTION)
-          .where({
-            tenantId,
-            productId: entry.productId,
-            warehouse,
-            status: "active",
-            remainingQuantity: _.gt(0),
-          })
+          .where(batchWhere)
           .limit(100)
           .get();
         const getInboundDate = (batch) => {
@@ -2064,7 +2431,11 @@ async function handleInventoryAction(action, event, openid) {
         entry.batchAllocations = allocations;
 
         await transaction.collection(ITEM_COLLECTION).doc(existing._id).update({
-          data: { quantity, updatedAt: Date.now() },
+          data: {
+            quantity,
+            ...(updatedSkus ? { skus: updatedSkus } : {}),
+            updatedAt: Date.now(),
+          },
         });
       }
 
@@ -2213,6 +2584,7 @@ exports.main = async (event = {}) => {
       case "updateProductGroup":
       case "deleteProductGroup":
       case "createInventoryItem":
+      case "addProductSku":
       case "listStockOptions":
       case "createStockOption":
       case "listStockContacts":

@@ -38,9 +38,11 @@
           @click="openCategorySelectPage" />
         <van-field label="商品编码" :border="true" :value="form.code" maxlength="64" placeholder="留空自动生成，如 SP001"
           @change="updateField('code', $event)" />
-        <van-field label="商品条码" :border="false" :value="form.barcode" maxlength="64" placeholder="可扫码，留空自动生成"
+        <van-field label="商品条码" :border="false" :value="form.barcode" maxlength="64"
+          :placeholder="skuDrafts.length ? '多规格请在下方分别设置条码' : '可扫码，留空自动生成'"
+          :disabled="skuDrafts.length > 0"
           @change="updateField('barcode', $event)">
-          <template #button>
+          <template v-if="skuDrafts.length === 0" #button>
             <view class="inline-pill" hover-class="inline-pill--hover" @click="scanBarcode">
               <text>扫码</text>
             </view>
@@ -58,6 +60,47 @@
         <van-field label="备注" type="textarea" :border="false" :value="form.notes" maxlength="500" autosize
           placeholder="补充商品说明" @change="updateField('notes', $event)" />
       </van-cell-group>
+    </view>
+
+    <!-- 规格 / SKU（轻量多规格） -->
+    <view class="section-header">
+      <text class="section-title">规格 / SKU</text>
+      <view class="sku-add-btn" hover-class="sku-add-btn--hover" @click="addSkuDraft">
+        <text>＋ 添加规格</text>
+      </view>
+    </view>
+
+    <view v-if="skuDrafts.length === 0" class="panel-card sku-empty-card" @click="addSkuDraft">
+      <view class="sku-empty-copy">
+        <text class="sku-empty-title">单规格商品（默认）</text>
+        <text class="sku-empty-desc">如需区分颜色、尺码、容量等，点此快速添加规格</text>
+      </view>
+      <van-icon name="plus" size="16px" color="#4b5563" />
+    </view>
+
+    <view v-else class="sku-draft-list">
+      <view v-for="(sku, index) in skuDrafts" :key="sku.localId" class="panel-card sku-draft-card">
+        <view class="sku-draft-head">
+          <text class="sku-draft-index">规格 {{ index + 1 }}</text>
+          <view class="sku-remove-btn" hover-class="sku-remove-btn--hover" @click="removeSkuDraft(index)">
+            <text>移除</text>
+          </view>
+        </view>
+        <van-cell-group :border="false">
+          <van-field label="规格名称" required :border="true" :value="sku.name" maxlength="40"
+            placeholder="例如：红色 / L、500ml" @change="updateSkuField(index, 'name', $event)" />
+          <van-field label="规格条码" :border="true" :value="sku.barcode" maxlength="64"
+            placeholder="可扫码，留空自动生成" @change="updateSkuField(index, 'barcode', $event)">
+            <template #button>
+              <view class="inline-pill" hover-class="inline-pill--hover" @click="scanSkuBarcode(index)">
+                <text>扫码</text>
+              </view>
+            </template>
+          </van-field>
+          <van-field label="规格编码" :border="false" :value="sku.code" maxlength="64"
+            placeholder="留空自动生成，如 SP001-01" @change="updateSkuField(index, 'code', $event)" />
+        </van-cell-group>
+      </view>
     </view>
 
     <!-- 辅助信息折叠区 -->
@@ -280,6 +323,15 @@ const showAuxiliary = ref(false)
 const showParentUnitPopup = ref(false)
 const customParentUnitInput = ref('')
 
+interface SkuDraft {
+  localId: number
+  name: string
+  barcode: string
+  code: string
+}
+let nextSkuLocalId = 1
+const skuDrafts = ref<SkuDraft[]>([])
+
 const selectedPrimaryCategoryName = computed(
   () =>
     selectedPrimaryCategoryLabel.value ||
@@ -437,6 +489,50 @@ function scanBarcode() {
   })
 }
 
+function addSkuDraft() {
+  if (skuDrafts.value.length >= 50) {
+    uni.showToast({ title: '最多添加 50 个规格', icon: 'none' })
+    return
+  }
+  skuDrafts.value.push({
+    localId: nextSkuLocalId++,
+    name: '',
+    barcode: '',
+    code: '',
+  })
+}
+
+function removeSkuDraft(index: number) {
+  skuDrafts.value.splice(index, 1)
+}
+
+function updateSkuField(
+  index: number,
+  field: 'name' | 'barcode' | 'code',
+  event: { detail?: string | { value?: string } },
+) {
+  const target = skuDrafts.value[index]
+  if (!target) return
+  const value = typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
+  target[field] = value
+}
+
+function scanSkuBarcode(index: number) {
+  uni.scanCode({
+    onlyFromCamera: false,
+    scanType: ['barCode', 'qrCode'],
+    success(result) {
+      const target = skuDrafts.value[index]
+      if (target) target.barcode = result.result.trim()
+    },
+    fail(result) {
+      if (!result.errMsg?.includes('cancel')) {
+        uni.showToast({ title: '扫码失败，请重试', icon: 'none' })
+      }
+    },
+  })
+}
+
 function handleExpiryToggle(event: { detail?: unknown }) {
   const value = event.detail
   if (typeof value === 'boolean') {
@@ -548,6 +644,30 @@ async function submit() {
     return
   }
 
+  const normalizedSkus: { name: string; barcode?: string; code?: string }[] = []
+  if (skuDrafts.value.length > 0) {
+    const seenNames = new Set<string>()
+    for (let i = 0; i < skuDrafts.value.length; i += 1) {
+      const draft = skuDrafts.value[i]
+      const skuName = draft.name.trim()
+      if (!skuName || skuName.length > 40) {
+        formError.value = `请填写第 ${i + 1} 个规格的名称（1 至 40 个字符）`
+        return
+      }
+      const key = skuName.toLocaleLowerCase()
+      if (seenNames.has(key)) {
+        formError.value = `规格名称重复：${skuName}`
+        return
+      }
+      seenNames.add(key)
+      normalizedSkus.push({
+        name: skuName,
+        ...(draft.barcode.trim() ? { barcode: draft.barcode.trim() } : {}),
+        ...(draft.code.trim() ? { code: draft.code.trim() } : {}),
+      })
+    }
+  }
+
   saving.value = true
   formError.value = ''
   try {
@@ -580,6 +700,7 @@ async function submit() {
       parentUnit: form.parentUnit.trim(),
       ...(unitConversionRate !== undefined ? { unitConversionRate } : {}),
       unit,
+      ...(normalizedSkus.length > 0 ? { skus: normalizedSkus } : {}),
     })
 
     if (productImageTempUrl.value) {
@@ -633,6 +754,76 @@ function getErrorMessage(error: unknown): string {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
+}
+
+.sku-add-btn {
+  padding: 8rpx 18rpx;
+  border-radius: 12rpx;
+  border: 1rpx solid #d1d5db;
+  background: #ffffff;
+  color: #1f2937;
+  font-size: 23rpx;
+  font-weight: 600;
+}
+.sku-add-btn--hover {
+  background: #f3f4f6;
+}
+.sku-empty-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 24rpx 26rpx;
+  margin-bottom: 16rpx;
+  box-sizing: border-box;
+}
+.sku-empty-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  flex: 1;
+  min-width: 0;
+  padding-right: 16rpx;
+}
+.sku-empty-title {
+  color: #1f2937;
+  font-size: 27rpx;
+  font-weight: 600;
+}
+.sku-empty-desc {
+  color: #8b929c;
+  font-size: 22rpx;
+}
+.sku-draft-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  margin-bottom: 16rpx;
+}
+.sku-draft-card {
+  overflow: hidden;
+}
+.sku-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16rpx 26rpx;
+  border-bottom: 1rpx solid #f0f1f3;
+  background: #fafafa;
+}
+.sku-draft-index {
+  color: #374151;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+.sku-remove-btn {
+  padding: 6rpx 16rpx;
+  border-radius: 12rpx;
+  color: #b91c1c;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+.sku-remove-btn--hover {
+  background: #fee2e2;
 }
 
 .image-cell-left {

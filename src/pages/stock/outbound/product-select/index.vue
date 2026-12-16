@@ -38,27 +38,62 @@
           </scroll-view>
         </view>
 
-        <view v-for="(item, index) in filteredItems" :key="item._id" class="product-row" :class="{
+        <view v-for="(item, index) in filteredItems" :key="item._id" class="product-group" :class="{
           'has-divider': index < filteredItems.length - 1,
-          'is-selected': (cart[item._id]?.quantity || 0) > 0,
-        }" hover-class="product-row--hover">
-          <view class="product-main" hover-class="product-main--hover" @click="openProductSheet(item)">
-            <view class="product-title-row">
-              <text class="product-name">{{ item.name }}</text>
+        }">
+          <view class="product-row" :class="{
+            'is-selected': getProductSelectedQuantity(item) > 0,
+          }" hover-class="product-row--hover">
+            <view class="product-main" hover-class="product-main--hover"
+              @click="isMultiSku(item) ? toggleExpand(item._id) : openProductSheet(item, false, item.skus?.[0])">
+              <view class="product-title-row">
+                <text class="product-name">{{ item.name }}</text>
+              </view>
+              <text class="product-code">
+                {{ isMultiSku(item) ? `${item.skus?.length} 个规格` : `编号：${item.code || '未设置'}` }}
+              </text>
+              <text class="warehouse-stock">库存 {{ item.quantity }}{{ item.unit ? ` ${item.unit}` : '' }}</text>
+              <text v-if="!isMultiSku(item) && getCartEntry(item._id, item.skus?.[0]?.skuId)" class="selection-strategy">
+                {{ strategyLabel(getCartEntry(item._id, item.skus?.[0]?.skuId)?.outboundStrategy) }}
+              </text>
             </view>
-            <text class="product-code">编号：{{ item.code || '未设置' }}</text>
-            <text class="warehouse-stock">库存 {{ item.quantity }}{{ item.unit ? ` ${item.unit}` : '' }}</text>
-            <text v-if="cart[item._id]" class="selection-strategy">
-              {{ strategyLabel(cart[item._id].outboundStrategy) }}
-            </text>
+
+            <view v-if="isMultiSku(item)" class="multi-sku-trigger" @click="toggleExpand(item._id)">
+              <text v-if="getProductSelectedQuantity(item) > 0" class="multi-selected-badge">
+                已选 {{ getProductSelectedQuantity(item) }}
+              </text>
+              <text v-else class="multi-sku-hint">选规格</text>
+              <van-icon :name="expandedProductIds[item._id] ? 'arrow-down' : 'arrow'" size="14px" color="#6b7280" />
+            </view>
+
+            <view v-else class="stepper">
+              <view class="step-btn" :class="{ disabled: !getCartEntry(item._id, item.skus?.[0]?.skuId) }"
+                hover-class="step-btn--hover" @click.stop="decreaseProductQuantity(item, item.skus?.[0])">−</view>
+              <text class="step-value">{{ getCartEntry(item._id, item.skus?.[0]?.skuId)?.quantity || 0 }}</text>
+              <view class="step-btn step-btn--add"
+                :class="{ disabled: (getCartEntry(item._id, item.skus?.[0]?.skuId)?.quantity || 0) >= item.quantity }"
+                hover-class="step-btn--add-hover" @click.stop="increaseProductQuantity(item, item.skus?.[0])">＋</view>
+            </view>
           </view>
 
-          <view class="stepper">
-            <view class="step-btn" :class="{ disabled: !cart[item._id] }"
-              hover-class="step-btn--hover" @click.stop="decreaseProductQuantity(item)">−</view>
-            <text class="step-value">{{ cart[item._id]?.quantity || 0 }}</text>
-            <view class="step-btn step-btn--add" :class="{ disabled: (cart[item._id]?.quantity || 0) >= item.quantity }"
-              hover-class="step-btn--add-hover" @click.stop="increaseProductQuantity(item)">＋</view>
+          <view v-if="isMultiSku(item) && expandedProductIds[item._id]" class="sku-sub-list">
+            <view v-for="sku in item.skus" :key="sku.skuId" class="sku-sub-row">
+              <view class="sku-sub-main" @click="openProductSheet(item, false, sku)">
+                <text class="sku-sub-name">{{ sku.name }}</text>
+                <text class="sku-sub-code">库存 {{ sku.quantity }}{{ item.unit ? ` ${item.unit}` : '' }}</text>
+                <text v-if="getCartEntry(item._id, sku.skuId)" class="selection-strategy">
+                  {{ strategyLabel(getCartEntry(item._id, sku.skuId)?.outboundStrategy) }}
+                </text>
+              </view>
+              <view class="stepper">
+                <view class="step-btn" :class="{ disabled: !getCartEntry(item._id, sku.skuId) }"
+                  hover-class="step-btn--hover" @click.stop="decreaseProductQuantity(item, sku)">−</view>
+                <text class="step-value">{{ getCartEntry(item._id, sku.skuId)?.quantity || 0 }}</text>
+                <view class="step-btn step-btn--add"
+                  :class="{ disabled: (getCartEntry(item._id, sku.skuId)?.quantity || 0) >= sku.quantity }"
+                  hover-class="step-btn--add-hover" @click.stop="increaseProductQuantity(item, sku)">＋</view>
+              </view>
+            </view>
           </view>
         </view>
 
@@ -85,7 +120,9 @@
       <view class="batch-sheet">
         <view class="sheet-header">
           <view class="sheet-title-wrap">
-            <text class="sheet-title">{{ activeProduct?.name || '选择出库批次' }}</text>
+            <text class="sheet-title">
+              {{ activeProduct?.name || '选择出库批次' }}{{ activeSku && activeSku.name !== '默认' ? ` (${activeSku.name})` : '' }}
+            </text>
             <text class="sheet-subtitle">仓库：{{ warehouseName || '未选择' }} · 可用 {{ availableQuantity }} 件</text>
           </view>
           <view class="sheet-close" @click="closeSheet">×</view>
@@ -131,7 +168,7 @@
           </view>
         </template>
 
-        <view v-if="!batchLoading && cart[activeProduct?._id || '']" class="sheet-actions">
+        <view v-if="!batchLoading && getCartEntry(activeProduct?._id || '', activeSku?.skuId)" class="sheet-actions">
           <view class="sheet-remove" @click="removeActiveProduct">移除商品</view>
           <view v-if="!batchError && activeBatches.length" class="sheet-confirm" @click="confirmProduct">
             {{ selectedStrategy === 'manual' ? `确认 ${manualTotal} 件` : '确定' }}
@@ -161,7 +198,7 @@ import {
   type StockBatchAllocation,
   type StockProductGroup,
 } from '@/services/stock'
-import type { InventoryItem } from '@/types/inventory'
+import type { InventoryItem, ProductSku } from '@/types/inventory'
 
 const authStore = useAuthStore()
 const items = ref<InventoryItem[]>([])
@@ -170,9 +207,11 @@ const selectedPrimaryId = ref('')
 const selectedSecondaryId = ref('')
 const keyword = ref('')
 const cart = ref<Record<string, OutboundRecordItem>>({})
+const expandedProductIds = ref<Record<string, boolean>>({})
 const warehouseName = ref('')
 const showSheet = ref(false)
 const activeProduct = ref<InventoryItem | null>(null)
+const activeSku = ref<ProductSku | null>(null)
 const activeBatches = ref<StockBatch[]>([])
 const batchLoading = ref(false)
 const batchError = ref('')
@@ -204,7 +243,13 @@ const filteredItems = computed(() => {
       !search ||
       item.name.toLocaleLowerCase().includes(search) ||
       (item.code?.toLocaleLowerCase().includes(search) ?? false) ||
-      (item.barcode?.toLocaleLowerCase().includes(search) ?? false)
+      (item.barcode?.toLocaleLowerCase().includes(search) ?? false) ||
+      (item.skus?.some(
+        (sku) =>
+          sku.name.toLocaleLowerCase().includes(search) ||
+          (sku.code?.toLocaleLowerCase().includes(search) ?? false) ||
+          (sku.barcode?.toLocaleLowerCase().includes(search) ?? false),
+      ) ?? false)
     return matchesCategory && matchesSearch
   })
 })
@@ -243,8 +288,12 @@ onLoad((pageOptions) => {
           Number.isSafeInteger(entry.quantity) &&
           entry.quantity > 0
         ) {
-          cart.value[entry.productId] = {
+          const skuId = typeof entry.skuId === 'string' ? entry.skuId : undefined
+          const key = getCartKey(entry.productId, skuId)
+          cart.value[key] = {
             productId: entry.productId,
+            ...(skuId ? { skuId } : {}),
+            ...(typeof entry.skuName === 'string' ? { skuName: entry.skuName } : {}),
             name: entry.name,
             code: typeof entry.code === 'string' ? entry.code : undefined,
             unit: typeof entry.unit === 'string' ? entry.unit : undefined,
@@ -256,6 +305,9 @@ onLoad((pageOptions) => {
               ? entry.batchAllocations.filter(isBatchAllocation)
               : [],
           }
+          if (skuId) {
+            expandedProductIds.value[entry.productId] = true
+          }
         }
       }
     }
@@ -265,6 +317,7 @@ onLoad((pageOptions) => {
   void loadData(
     typeof pageOptions?.productId === 'string' ? pageOptions.productId : '',
     pageOptions?.addOne === '1',
+    typeof pageOptions?.skuId === 'string' ? pageOptions.skuId : '',
   )
 })
 
@@ -291,7 +344,7 @@ function isBatchAllocation(value: unknown): value is StockBatchAllocation {
   )
 }
 
-async function loadData(initialProductId: string, addOne: boolean) {
+async function loadData(initialProductId: string, addOne: boolean, initialSkuId = '') {
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
   try {
@@ -303,7 +356,19 @@ async function loadData(initialProductId: string, addOne: boolean) {
     groups.value = groupResult.groups
     if (initialProductId) {
       const initialProduct = items.value.find((item) => item._id === initialProductId)
-      if (initialProduct) await openProductSheet(initialProduct, addOne)
+      if (initialProduct) {
+        const targetSku = initialSkuId
+          ? initialProduct.skus?.find((sku) => sku.skuId === initialSkuId)
+          : initialProduct.skus?.length === 1
+            ? initialProduct.skus[0]
+            : undefined
+        if (isMultiSku(initialProduct) && !targetSku) {
+          expandedProductIds.value[initialProduct._id] = true
+          return
+        }
+        if (targetSku) expandedProductIds.value[initialProduct._id] = true
+        await openProductSheet(initialProduct, addOne, targetSku)
+      }
     }
   } catch (error) {
     uni.showToast({
@@ -311,6 +376,28 @@ async function loadData(initialProductId: string, addOne: boolean) {
       icon: 'none',
     })
   }
+}
+
+function getCartKey(productId: string, skuId?: string) {
+  return skuId ? `${productId}::${skuId}` : productId
+}
+
+function isMultiSku(item: InventoryItem) {
+  return Array.isArray(item.skus) && item.skus.length > 1
+}
+
+function toggleExpand(productId: string) {
+  expandedProductIds.value[productId] = !expandedProductIds.value[productId]
+}
+
+function getCartEntry(productId: string, skuId?: string) {
+  return cart.value[getCartKey(productId, skuId)]
+}
+
+function getProductSelectedQuantity(item: InventoryItem) {
+  return Object.values(cart.value)
+    .filter((entry) => entry.productId === item._id)
+    .reduce((total, entry) => total + entry.quantity, 0)
 }
 
 function handleSearchChange(event: { detail?: string | { value?: string } }) {
@@ -327,14 +414,15 @@ function selectSecondary(groupId: string) {
   selectedSecondaryId.value = groupId
 }
 
-async function openProductSheet(item: InventoryItem, addOne = false) {
+async function openProductSheet(item: InventoryItem, addOne = false, sku?: ProductSku) {
   const requestSequence = ++batchRequestSequence
   activeProduct.value = item
+  activeSku.value = sku || (item.skus?.length === 1 ? item.skus[0] : null)
   activeBatches.value = []
   batchError.value = ''
   batchLoading.value = false
   showSheet.value = true
-  const existing = cart.value[item._id]
+  const existing = getCartEntry(item._id, activeSku.value?.skuId)
   selectedStrategy.value = existing?.outboundStrategy || 'fifo'
   const startingQuantity = (existing?.quantity || 0) +
     (addOne && existing?.outboundStrategy !== 'manual' ? 1 : 0)
@@ -357,6 +445,7 @@ async function openProductSheet(item: InventoryItem, addOne = false) {
   try {
     const result = await listStockBatches(tenantId, {
       productId: item._id,
+      ...(activeSku.value?.skuId ? { skuId: activeSku.value.skuId } : {}),
       warehouse: warehouseName.value,
     })
     if (requestSequence !== batchRequestSequence) return
@@ -431,7 +520,7 @@ function openBatchSelect() {
     uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
     return
   }
-  navigateToBatchSelect(item, quantity, manualBatchAllocations.value, false)
+  navigateToBatchSelect(item, quantity, manualBatchAllocations.value, false, activeSku.value)
 }
 
 function navigateToBatchSelect(
@@ -439,15 +528,18 @@ function navigateToBatchSelect(
   quantity: number,
   allocations: StockBatchAllocation[],
   applyToCart: boolean,
+  sku?: ProductSku | null,
 ) {
-  if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > item.quantity) {
+  const maxQuantity = sku ? sku.quantity : item.quantity
+  if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > maxQuantity) {
     uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
     return
   }
   const selected = encodeURIComponent(JSON.stringify(allocations))
   const query = [
     `productId=${encodeURIComponent(item._id)}`,
-    `productName=${encodeURIComponent(item.name)}`,
+    ...(sku?.skuId ? [`skuId=${encodeURIComponent(sku.skuId)}`] : []),
+    `productName=${encodeURIComponent(sku && sku.name !== '默认' ? `${item.name} (${sku.name})` : item.name)}`,
     `warehouse=${encodeURIComponent(warehouseName.value)}`,
     `quantity=${quantity}`,
     `selected=${selected}`,
@@ -458,6 +550,7 @@ function navigateToBatchSelect(
 
 function handleManualBatchesSelected(payload: {
   productId?: string
+  skuId?: string
   allocations?: StockBatchAllocation[]
   quantity?: number
   applyToCart?: boolean
@@ -483,13 +576,18 @@ function handleManualBatchesSelected(payload: {
   }
   const allocations = payload.allocations.map((allocation) => ({ ...allocation }))
   if (payload.applyToCart) {
-    const existing = cart.value[payload.productId]
+    const key = getCartKey(payload.productId, payload.skuId)
+    const existing = cart.value[key]
     const item = items.value.find((candidate) => candidate._id === payload.productId)
-    if (!existing || !item || payload.quantity > item.quantity) {
+    const sku = payload.skuId
+      ? item?.skus?.find((candidate) => candidate.skuId === payload.skuId)
+      : undefined
+    const maxQty = sku ? sku.quantity : item?.quantity || 0
+    if (!existing || !item || payload.quantity > maxQty) {
       uni.showToast({ title: '商品库存已变化，请重新选择批次', icon: 'none' })
       return
     }
-    cart.value[payload.productId] = {
+    cart.value[key] = {
       ...existing,
       quantity: payload.quantity,
       outboundStrategy: 'manual',
@@ -497,7 +595,12 @@ function handleManualBatchesSelected(payload: {
     }
     return
   }
-  if (payload.productId !== activeProduct.value?._id) return
+  if (
+    payload.productId !== activeProduct.value?._id ||
+    (payload.skuId || '') !== (activeSku.value?.skuId || '')
+  ) {
+    return
+  }
   manualBatchAllocations.value = allocations
   quantityInput.value = String(payload.quantity)
   selectedStrategy.value = 'manual'
@@ -529,10 +632,13 @@ function confirmProduct() {
     uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
     return
   }
-  cart.value[item._id] = {
+  const sku = activeSku.value
+  const key = getCartKey(item._id, sku?.skuId)
+  cart.value[key] = {
     productId: item._id,
+    ...(sku?.skuId ? { skuId: sku.skuId, skuName: sku.name } : {}),
     name: item.name,
-    code: item.code,
+    code: sku?.code || item.code,
     unit: item.unit,
     quantity,
     outboundStrategy: selectedStrategy.value,
@@ -542,14 +648,18 @@ function confirmProduct() {
 }
 
 function removeActiveProduct() {
-  if (activeProduct.value) delete cart.value[activeProduct.value._id]
+  if (activeProduct.value) {
+    delete cart.value[getCartKey(activeProduct.value._id, activeSku.value?.skuId)]
+  }
   closeSheet()
 }
 
-function increaseProductQuantity(item: InventoryItem) {
-  const existing = cart.value[item._id]
+function increaseProductQuantity(item: InventoryItem, sku?: ProductSku) {
+  const key = getCartKey(item._id, sku?.skuId)
+  const existing = cart.value[key]
   const current = existing?.quantity || 0
-  if (current >= item.quantity) {
+  const maxQuantity = sku ? sku.quantity : item.quantity
+  if (current >= maxQuantity) {
     uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
     return
   }
@@ -558,24 +668,26 @@ function increaseProductQuantity(item: InventoryItem) {
       uni.showToast({ title: '请重新选择手动出库批次', icon: 'none' })
       return
     }
-    navigateToBatchSelect(item, current + 1, existing.batchAllocations, true)
+    navigateToBatchSelect(item, current + 1, existing.batchAllocations, true, sku)
     return
   }
-  cart.value[item._id] = {
+  cart.value[key] = {
     productId: item._id,
+    ...(sku?.skuId ? { skuId: sku.skuId, skuName: sku.name } : {}),
     name: item.name,
-    code: item.code,
+    code: sku?.code || item.code,
     unit: item.unit,
     quantity: current + 1,
     outboundStrategy: existing?.outboundStrategy || 'fifo',
   }
 }
 
-function decreaseProductQuantity(item: InventoryItem) {
-  const existing = cart.value[item._id]
+function decreaseProductQuantity(item: InventoryItem, sku?: ProductSku) {
+  const key = getCartKey(item._id, sku?.skuId)
+  const existing = cart.value[key]
   if (!existing) return
   if (existing.quantity <= 1) {
-    delete cart.value[item._id]
+    delete cart.value[key]
     return
   }
   if (existing.outboundStrategy === 'manual') {
@@ -596,14 +708,14 @@ function decreaseProductQuantity(item: InventoryItem) {
       uni.showToast({ title: '手动批次数量不一致，请重新选择批次', icon: 'none' })
       return
     }
-    cart.value[item._id] = {
+    cart.value[key] = {
       ...existing,
       quantity: existing.quantity - 1,
       batchAllocations: allocations,
     }
     return
   }
-  cart.value[item._id] = { ...existing, quantity: existing.quantity - 1 }
+  cart.value[key] = { ...existing, quantity: existing.quantity - 1 }
 }
 
 function completeSelection() {
@@ -700,6 +812,68 @@ function completeSelection() {
   min-width: 0;
   background: #ffffff;
   box-sizing: border-box;
+}
+
+.product-group.has-divider {
+  border-bottom: 1rpx solid #f0f1f3;
+}
+
+.multi-sku-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  flex-shrink: 0;
+}
+
+.multi-sku-hint {
+  color: #6b7280;
+  font-size: 24rpx;
+}
+
+.multi-selected-badge {
+  padding: 4rpx 12rpx;
+  border-radius: 10rpx;
+  background: #eff6ff;
+  color: #1684fc;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.sku-sub-list {
+  background: #f9fafb;
+  padding: 4rpx 24rpx 12rpx 36rpx;
+  border-top: 1rpx solid #f0f1f3;
+}
+
+.sku-sub-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+  padding: 14rpx 0;
+}
+
+.sku-sub-row + .sku-sub-row {
+  border-top: 1rpx solid #eef0f3;
+}
+
+.sku-sub-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.sku-sub-name {
+  color: #1f2937;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.sku-sub-code {
+  color: #8b929c;
+  font-size: 21rpx;
 }
 
 .secondary-list {

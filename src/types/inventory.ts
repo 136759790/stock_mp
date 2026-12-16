@@ -1,3 +1,25 @@
+export interface ProductSku {
+  skuId: string
+  name: string
+  code?: string
+  barcode?: string
+  purchasePrice?: number
+  salePrice?: number
+  lowStockThreshold?: number
+  highStockThreshold?: number
+  quantity: number
+}
+
+export interface ProductSkuInput {
+  name: string
+  code?: string
+  barcode?: string
+  purchasePrice?: number
+  salePrice?: number
+  lowStockThreshold?: number
+  highStockThreshold?: number
+}
+
 export interface InventoryItem {
   _id: string
   tenantId: string
@@ -20,6 +42,7 @@ export interface InventoryItem {
   parentUnit?: string
   unitConversionRate?: number
   imageFileId?: string
+  skus?: ProductSku[]
   quantity: number
   createdBy: string
   createdByName?: string
@@ -45,5 +68,6 @@ export interface InventoryItemInput {
   parentUnit?: string
   unitConversionRate?: number
   imageFileId?: string
+  skus?: ProductSkuInput[]
 }
 

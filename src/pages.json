@@ -65,7 +65,9 @@
           "van-icon": "/wxcomponents/vant/icon/index",
           "van-cell": "/wxcomponents/vant/cell/index",
           "van-cell-group": "/wxcomponents/vant/cell-group/index",
-          "van-action-sheet": "/wxcomponents/vant/action-sheet/index"
+          "van-action-sheet": "/wxcomponents/vant/action-sheet/index",
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-popup": "/wxcomponents/vant/popup/index"
         }
       }
     },
