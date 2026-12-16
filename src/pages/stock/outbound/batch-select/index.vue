@@ -3,9 +3,10 @@
     <view class="product-summary">
       <text class="product-name">{{ productName || '商品批次' }}</text>
       <text class="summary-line">仓库：{{ warehouseName || '未选择' }}</text>
-      <text class="summary-line">目标出库 {{ targetQuantity }} 件 · 当前已选 {{ selectedTotal }} 件</text>
-      <text v-if="availableTotal < targetQuantity" class="summary-warning">
-        当前仓库批次库存不足，最多可选 {{ availableTotal }} 件
+      <text class="summary-line">最多可选 {{ selectionLimit }} 件 · 当前已选 {{ selectedTotal }} 件</text>
+      <text class="summary-line">确认后将按已选批次数量覆盖原出库数量</text>
+      <text v-if="availableTotal < maxQuantity" class="summary-warning">
+        当前仓库批次库存不足，最多可选 {{ selectionLimit }} 件
       </text>
     </view>
 
@@ -23,7 +24,7 @@
           <input class="quantity-input" type="number" :value="selectedQuantity(batch)"
             @input="handleQuantityInput(batch, $event)" />
           <view class="step-button step-button--add"
-            :class="{ disabled: selectedQuantity(batch) >= batch.remainingQuantity || selectedTotal >= targetQuantity }"
+            :class="{ disabled: selectedQuantity(batch) >= batch.remainingQuantity || selectedTotal >= selectionLimit }"
             @click="adjustBatchQuantity(batch, 1)">＋</view>
         </view>
       </view>
@@ -35,11 +36,11 @@
 
     <view class="footer-bar">
       <view class="footer-summary">
-        <text class="footer-title">已选 {{ selectedTotal }} / {{ targetQuantity }} 件</text>
-        <text class="footer-sub">可用批次库存 {{ availableTotal }} 件</text>
+        <text class="footer-title">已选 {{ selectedTotal }} 件</text>
+        <text class="footer-sub">最多可选 {{ selectionLimit }} 件</text>
       </view>
       <view class="confirm-button"
-        :class="{ disabled: loading || Boolean(errorMessage) || !batches.length || targetQuantity === 0 || selectedTotal !== targetQuantity }"
+        :class="{ disabled: loading || Boolean(errorMessage) || !batches.length || selectionLimit === 0 || selectedTotal === 0 || selectedTotal > selectionLimit }"
         @click="confirmSelection">
         确认批次
       </view>
@@ -58,7 +59,7 @@ const productId = ref('')
 const skuId = ref('')
 const productName = ref('')
 const warehouseName = ref('')
-const targetQuantity = ref(0)
+const maxQuantity = ref(0)
 const applyToCart = ref(false)
 const batches = ref<StockBatch[]>([])
 const selectedQuantities = ref<Record<string, number>>({})
@@ -71,14 +72,16 @@ const selectedTotal = computed(() =>
 const availableTotal = computed(() =>
   batches.value.reduce((total, batch) => total + batch.remainingQuantity, 0),
 )
+const selectionLimit = computed(() => Math.min(maxQuantity.value, availableTotal.value))
 
 onLoad((options) => {
   productId.value = typeof options?.productId === 'string' ? options.productId : ''
   skuId.value = typeof options?.skuId === 'string' ? decodeOption(options.skuId) : ''
   productName.value = decodeOption(options?.productName)
   warehouseName.value = decodeOption(options?.warehouse)
-  const quantity = Number(options?.quantity)
-  targetQuantity.value = Number.isSafeInteger(quantity) && quantity > 0 ? quantity : 0
+  const maxQuantityValue = Number(options?.maxQuantity)
+  maxQuantity.value =
+    Number.isSafeInteger(maxQuantityValue) && maxQuantityValue > 0 ? maxQuantityValue : 0
   applyToCart.value = options?.applyToCart === '1'
 
   let selected: StockBatchAllocation[] = []
@@ -91,7 +94,7 @@ onLoad((options) => {
     }
   }
 
-  if (!productId.value || !warehouseName.value || targetQuantity.value === 0) {
+  if (!productId.value || !warehouseName.value || maxQuantity.value === 0) {
     errorMessage.value = '商品、仓库或出库数量无效'
     return
   }
@@ -137,24 +140,28 @@ async function loadBatches(previousAllocations: StockBatchAllocation[]) {
       warehouse: warehouseName.value,
     })
     batches.value = result.batches
-      .filter((batch) => batch.status === 'active' && batch.remainingQuantity > 0)
+      .filter((batch) =>
+        (!skuId.value || batch.skuId === skuId.value) &&
+        batch.status === 'active' &&
+        batch.remainingQuantity > 0,
+      )
       .sort((first, second) =>
         (first.inboundDate || formatBatchDate(first.createdAt))
           .localeCompare(second.inboundDate || formatBatchDate(second.createdAt)),
       )
 
-    let remainingTarget = targetQuantity.value
+    let remainingCapacity = selectionLimit.value
     const refreshed: Record<string, number> = {}
     let changed = false
     for (const allocation of previousAllocations) {
       const batch = batches.value.find((candidate) => candidate.batchId === allocation.batchId)
       const quantity = batch
-        ? Math.min(allocation.quantity, batch.remainingQuantity, remainingTarget)
+        ? Math.min(allocation.quantity, batch.remainingQuantity, remainingCapacity)
         : 0
       if (!batch || quantity !== allocation.quantity) changed = true
       if (batch && quantity > 0) {
         refreshed[batch.batchId] = quantity
-        remainingTarget -= quantity
+        remainingCapacity -= quantity
       }
     }
     selectedQuantities.value = refreshed
@@ -175,7 +182,7 @@ function selectedQuantity(batch: StockBatch) {
 function adjustBatchQuantity(batch: StockBatch, delta: number) {
   const current = selectedQuantity(batch)
   const next = Math.max(0, Math.min(batch.remainingQuantity, current + delta))
-  if (delta > 0 && selectedTotal.value >= targetQuantity.value) return
+  if (delta > 0 && selectedTotal.value >= selectionLimit.value) return
   selectedQuantities.value = { ...selectedQuantities.value, [batch.batchId]: next }
 }
 
@@ -192,8 +199,8 @@ function handleQuantityInput(batch: StockBatch, event: Event) {
     uni.showToast({ title: '数量超过该批次可用库存', icon: 'none' })
     return
   }
-  if (selectedTotal.value - selectedQuantity(batch) + quantity > targetQuantity.value) {
-    uni.showToast({ title: '批次数量不能超过目标出库数量', icon: 'none' })
+  if (selectedTotal.value - selectedQuantity(batch) + quantity > selectionLimit.value) {
+    uni.showToast({ title: '批次数量不能超过可选上限', icon: 'none' })
     return
   }
   selectedQuantities.value = { ...selectedQuantities.value, [batch.batchId]: quantity }
@@ -206,11 +213,11 @@ function formatBatchDate(timestamp: number) {
 }
 
 function confirmSelection() {
-  if (loading.value || errorMessage.value || !batches.value.length || targetQuantity.value === 0) {
+  if (loading.value || errorMessage.value || !batches.value.length || selectionLimit.value === 0) {
     return
   }
-  if (selectedTotal.value !== targetQuantity.value) {
-    uni.showToast({ title: '请按目标数量分配批次', icon: 'none' })
+  if (selectedTotal.value === 0 || selectedTotal.value > selectionLimit.value) {
+    uni.showToast({ title: '请选择可用批次及数量', icon: 'none' })
     return
   }
   const allocations = batches.value
@@ -223,7 +230,7 @@ function confirmSelection() {
   uni.$emit('stock:outbound-batches-selected', {
     productId: productId.value,
     ...(skuId.value ? { skuId: skuId.value } : {}),
-    quantity: targetQuantity.value,
+    quantity: selectedTotal.value,
     allocations,
     applyToCart: applyToCart.value,
   })

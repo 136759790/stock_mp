@@ -20,7 +20,8 @@
       <text class="empty-description">新建入库或出库后，单据会显示在这里</text>
     </view>
     <view v-else class="record-list">
-      <view v-for="record in filteredRecords" :key="record.recordId" class="record-card">
+      <view v-for="record in filteredRecords" :key="record.recordId" class="record-card"
+        hover-class="record-card--hover" @click="openRecord(record.recordId)">
         <view class="record-header">
           <view class="record-title-row">
             <text class="record-kind" :class="record.type">{{ record.type === 'inbound' ? '入库' : '出库' }}</text>
@@ -30,7 +31,9 @@
         </view>
         <view class="record-body">
           <text class="record-line">仓库：{{ record.warehouse || '未设置' }}</text>
-          <text v-if="record.supplier" class="record-line">供应商：{{ record.supplier }}</text>
+          <text v-if="record.supplier" class="record-line">
+            {{ record.type === 'outbound' ? '客户' : '供应商' }}：{{ record.supplier }}
+          </text>
           <text class="record-line">商品：{{ record.items.length }} 种，共 {{ record.totalQuantity }} 件</text>
         </view>
       </view>
@@ -78,6 +81,12 @@ async function loadRecords() {
   } finally {
     loading.value = false
   }
+}
+
+function openRecord(recordId: string) {
+  uni.navigateTo({
+    url: `/pages/stock/record-detail/index?recordId=${encodeURIComponent(recordId)}`,
+  })
 }
 </script>
 
@@ -147,6 +156,9 @@ async function loadRecords() {
   border: 1rpx solid #ebedf0;
   border-radius: 20rpx;
   background: #fff;
+}
+.record-card--hover {
+  background: #f9fafb;
 }
 .record-header {
   display: flex;

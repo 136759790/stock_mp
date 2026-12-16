@@ -365,6 +365,8 @@ function completeSelection() {
   font-weight: 500;
   display: flex;
   align-items: center;
+  justify-content: center;
+  text-align: center;
   box-sizing: border-box;
 }
 
@@ -380,6 +382,7 @@ function completeSelection() {
 }
 
 .category-name {
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;

@@ -350,24 +350,56 @@ export function createOutboundRecord(
   return callStock('createOutboundRecord', record, tenantId)
 }
 
-export interface StockRecord {
+interface StockRecordBase {
   recordId: string
   date: string
   title: string
   supplier: string
   warehouse: string
   recorder: string
-  items: (InboundRecordItem | OutboundRecordItem)[]
+  recorderId?: string
   totalQuantity: number
-  type: 'inbound' | 'outbound'
   status: string
   createdAt: number
+  imageFileIds?: string[]
+  notes?: string
 }
+
+export type StockRecord =
+  | (StockRecordBase & {
+    type: 'inbound'
+    items: InboundRecordItem[]
+  })
+  | (StockRecordBase & {
+    type: 'outbound'
+    items: OutboundRecordItem[]
+  })
 
 export function listStockRecords(
   tenantId: string,
 ): Promise<{ records: StockRecord[] }> {
   return callStock('listStockRecords', {}, tenantId)
+}
+
+export function createStockRecordShare(
+  tenantId: string,
+  recordId: string,
+): Promise<{ shareToken: string }> {
+  return callStock('createStockRecordShare', { recordId }, tenantId)
+}
+
+export function revokeStockRecordShare(
+  tenantId: string,
+  recordId: string,
+): Promise<{ shareToken: string }> {
+  return callStock('revokeStockRecordShare', { recordId }, tenantId)
+}
+
+export function getSharedStockRecord(
+  recordId: string,
+  shareToken: string,
+): Promise<{ record: StockRecord }> {
+  return callStock('getSharedStockRecord', { recordId, shareToken })
 }
 
 export interface StockBatch {

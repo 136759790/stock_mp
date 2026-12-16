@@ -105,7 +105,7 @@
         </view>
 
         <view class="sheet-field">
-          <van-field :label="isManagementMode ? '分组名称' : '分类名称'" required :border="false"
+          <van-field :label="isManagementMode ? '分组名称' : '分类名称'" required :border="false" input-align="right"
             :value="newCategoryName" maxlength="40"
             :placeholder="isManagementMode ? '请输入分组名称' : '请输入分类名称'"
             @change="handleCategoryNameChange" />
@@ -120,7 +120,7 @@
         >
           <view class="parent-picker">
             <text class="parent-label">父级分类</text>
-            <text :class="{ 'parent-placeholder': !selectedParentId }">
+            <text class="parent-value" :class="{ 'parent-placeholder': !selectedParentId }">
               {{ selectedParentName || '顶级分类（默认）' }}
             </text>
           </view>
@@ -779,6 +779,10 @@ function confirmSelection() {
   background: transparent;
 }
 
+.sheet-field :deep(.van-cell--required::before) {
+  left: 0;
+}
+
 .parent-picker {
   min-height: 92rpx;
   margin-top: 14rpx;
@@ -798,6 +802,12 @@ function confirmSelection() {
 .parent-label {
   font-weight: 500;
   flex-shrink: 0;
+}
+
+.parent-value {
+  flex: 1;
+  min-width: 0;
+  text-align: right;
 }
 
 .parent-placeholder {

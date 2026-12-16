@@ -108,6 +108,19 @@
       }
     },
     {
+      "path": "pages/stock/record-detail/index",
+      "style": {
+        "navigationBarTitleText": "单据详情",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-action-sheet": "/wxcomponents/vant/action-sheet/index",
+          "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
       "path": "pages/stock/inbound/index",
       "style": {
         "navigationBarTitleText": "新增入库",

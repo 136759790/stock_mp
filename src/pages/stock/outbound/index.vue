@@ -8,8 +8,8 @@
         </picker>
         <van-cell title="出库类型" :border="true" :value="titleName" is-link
           @click="openOption('outboundType')" />
-        <van-cell title="供应商" :border="true" :value="supplierName || '请选择供应商'" is-link
-          @click="openOption('supplier')" />
+        <van-cell title="客户" :border="true" :value="customerName || '请选择客户'" is-link
+          @click="openOption('customer')" />
         <van-cell title="出货仓库" :border="true" :value="warehouseName || '请选择出货仓库'" is-link
           @click="openOption('warehouse')" />
         <van-cell title="记录人" :border="false" :value="recorderName" is-link
@@ -109,7 +109,7 @@ const PRODUCTS_EVENT = 'stock:outbound-products-selected'
 const authStore = useAuthStore()
 const date = ref(formatToday())
 const titleName = ref('销售出库')
-const supplierName = ref('')
+const customerName = ref('')
 const warehouseName = ref('')
 const recorderName = ref(authStore.profileName || '微信用户')
 const recorderId = ref(authStore.user?.userId || '')
@@ -143,12 +143,12 @@ async function loadDefaultOptions() {
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
   try {
-    const [suppliers, warehouses] = await Promise.all([
-      listStockContacts(tenantId, 'supplier'),
+    const [customers, warehouses] = await Promise.all([
+      listStockContacts(tenantId, 'customer'),
       listStockOptions(tenantId, 'warehouse'),
     ])
-    if (!supplierName.value && suppliers.contacts.length) {
-      supplierName.value = suppliers.contacts[0].name
+    if (!customerName.value && customers.contacts.length) {
+      customerName.value = customers.contacts[0].name
     }
     if (!warehouseName.value && warehouses.options.length) {
       warehouseName.value = warehouses.options[0].name
@@ -162,18 +162,18 @@ function handleDateChange(event: { detail?: { value?: string } }) {
   date.value = event.detail?.value || date.value
 }
 
-function openOption(mode: 'supplier' | 'warehouse' | 'recorder' | 'outboundType') {
+function openOption(mode: 'customer' | 'warehouse' | 'recorder' | 'outboundType') {
   uni.navigateTo({ url: `/pages/stock/option-select/index?mode=${mode}` })
 }
 
 function handleOptionSelected(payload: {
-  mode?: 'supplier' | 'warehouse' | 'recorder' | 'outboundType'
+  mode?: 'customer' | 'warehouse' | 'recorder' | 'outboundType'
   name?: string
   recorderId?: string
 }) {
   if (!payload.name) return
   if (payload.mode === 'outboundType') titleName.value = payload.name
-  if (payload.mode === 'supplier') supplierName.value = payload.name
+  if (payload.mode === 'customer') customerName.value = payload.name
   if (payload.mode === 'warehouse' && payload.name !== warehouseName.value) {
     if (goods.value.length > 0) {
       uni.showModal({
@@ -284,8 +284,8 @@ function removeEvidence(index: number) {
 
 async function save() {
   if (saving.value) return
-  if (!supplierName.value) {
-    uni.showToast({ title: '请选择供应商', icon: 'none' })
+  if (!customerName.value) {
+    uni.showToast({ title: '请选择客户', icon: 'none' })
     return
   }
   if (!warehouseName.value) {
@@ -317,7 +317,7 @@ async function save() {
     const result = await createOutboundRecord(tenantId, {
       date: date.value,
       title: titleName.value,
-      supplier: supplierName.value,
+      supplier: customerName.value,
       warehouse: warehouseName.value,
       recorder: recorderName.value,
       recorderId: recorderId.value,
@@ -333,7 +333,7 @@ async function save() {
       ['title', titleName.value],
       ['date', date.value],
       ['warehouse', warehouseName.value],
-      ['supplier', supplierName.value],
+      ['supplier', customerName.value],
       ['count', String(goods.value.length)],
       ['total', String(goods.value.reduce((total, item) => total + item.quantity, 0))],
     ].map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')

@@ -10,7 +10,7 @@
         <van-icon name="scan" size="19px" color="#1f2937" />
       </view>
       <view class="tool-btn" hover-class="tool-btn--hover" @click="showMoreSheet = true">
-        <text class="more-dots">•••</text>
+        <van-icon name="ellipsis" size="20px" color="#1f2937" />
       </view>
     </view>
 
@@ -395,13 +395,6 @@ function getErrorMessage(error: unknown): string {
 
 .tool-btn--hover {
   background: #f3f4f6;
-}
-
-.more-dots {
-  color: #1f2937;
-  font-size: 22rpx;
-  letter-spacing: 2rpx;
-  line-height: 1;
 }
 
 /* 商品分组筛选 */

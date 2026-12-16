@@ -15,7 +15,7 @@
           <text class="summary-value">{{ warehouse || '未设置' }}</text>
         </view>
         <view v-if="supplier" class="summary-row">
-          <text class="summary-label">{{ stockType === 'inbound' ? '供应商' : '客户/供应商' }}</text>
+          <text class="summary-label">{{ stockType === 'inbound' ? '供应商' : '客户' }}</text>
           <text class="summary-value">{{ supplier }}</text>
         </view>
         <view class="summary-row">
@@ -102,7 +102,7 @@ function summaryText() {
     `${stockTypeLabel.value}单据：${title.value}`,
     `日期：${date.value}`,
     `仓库：${warehouse.value || '未设置'}`,
-    supplier.value ? `供应商/客户：${supplier.value}` : '',
+    supplier.value ? `${stockType.value === 'inbound' ? '供应商' : '客户'}：${supplier.value}` : '',
     `商品：${count.value}种，共${total.value}件`,
   ].filter(Boolean).join('\n')
 }

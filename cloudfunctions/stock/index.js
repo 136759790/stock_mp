@@ -836,8 +836,48 @@ async function joinTenantByInvite(openid, data) {
   );
 }
 
+function toStockRecord(record) {
+  return {
+    recordId: record._id,
+    date: record.date || "",
+    title: record.title || "",
+    supplier: record.supplier || "",
+    warehouse: record.warehouse || "",
+    recorder: record.recorder || "",
+    recorderId: record.recorderId || "",
+    items: Array.isArray(record.items) ? record.items : [],
+    totalQuantity: Number(record.totalQuantity || 0),
+    type: record.type === "outbound" ? "outbound" : "inbound",
+    status: record.status || "completed",
+    createdAt: Number(record.createdAt || 0),
+    imageFileIds: Array.isArray(record.imageFileIds)
+      ? record.imageFileIds.filter(
+          (fileId) => typeof fileId === "string" && fileId.startsWith("cloud://"),
+        )
+      : [],
+    notes: record.notes || "",
+  };
+}
+
 async function handleInventoryAction(action, event, openid) {
   const data = event.data && typeof event.data === "object" ? event.data : {};
+  if (action === "getSharedStockRecord") {
+    const recordId = typeof data.recordId === "string" ? data.recordId.trim() : "";
+    const shareToken =
+      typeof data.shareToken === "string" ? data.shareToken.trim() : "";
+    if (!recordId || !/^[a-f0-9]{48}$/.test(shareToken)) {
+      return failure(404, "分享链接无效或已失效");
+    }
+
+    await ensureCollection(RECORD_COLLECTION);
+    const result = await db.collection(RECORD_COLLECTION).doc(recordId).get();
+    const record = result.data;
+    if (!record || record.shareToken !== shareToken) {
+      return failure(404, "分享链接无效或已失效");
+    }
+    return success({ record: toStockRecord(record) });
+  }
+
   const tenantId = event.tenantId || data.tenantId;
   const member = await getTenantMember(openid, tenantId);
   if (!member) {
@@ -856,6 +896,42 @@ async function handleInventoryAction(action, event, openid) {
     return failure(403, "当前成员没有库存操作权限");
   }
 
+  if (action === "createStockRecordShare" || action === "revokeStockRecordShare") {
+    const recordId = typeof data.recordId === "string" ? data.recordId.trim() : "";
+    if (!recordId) {
+      return failure(400, "单据编号无效");
+    }
+    await ensureCollection(RECORD_COLLECTION);
+    const result = await db
+      .collection(RECORD_COLLECTION)
+      .where({ _id: recordId, tenantId })
+      .limit(1)
+      .get();
+    const record = result.data[0];
+    if (!record) {
+      return failure(404, "单据不存在");
+    }
+
+    if (action === "revokeStockRecordShare") {
+      await db.collection(RECORD_COLLECTION).doc(recordId).update({
+        data: { shareToken: "" },
+      });
+      return success({ shareToken: "" }, "单据分享已关闭");
+    }
+
+    const shareToken =
+      typeof record.shareToken === "string" &&
+      /^[a-f0-9]{48}$/.test(record.shareToken)
+        ? record.shareToken
+        : crypto.randomBytes(24).toString("hex");
+    if (shareToken !== record.shareToken) {
+      await db.collection(RECORD_COLLECTION).doc(recordId).update({
+        data: { shareToken },
+      });
+    }
+    return success({ shareToken }, "单据分享链接已准备");
+  }
+
   if (action === "listStockRecords") {
     await ensureCollection(RECORD_COLLECTION);
     const result = await db
@@ -864,19 +940,7 @@ async function handleInventoryAction(action, event, openid) {
       .orderBy("createdAt", "desc")
       .limit(100)
       .get();
-    const records = result.data.map((record) => ({
-      recordId: record._id,
-      date: record.date || "",
-      title: record.title || "",
-      supplier: record.supplier || "",
-      warehouse: record.warehouse || "",
-      recorder: record.recorder || "",
-      items: Array.isArray(record.items) ? record.items : [],
-      totalQuantity: Number(record.totalQuantity || 0),
-      type: record.type === "outbound" ? "outbound" : "inbound",
-      status: record.status || "completed",
-      createdAt: Number(record.createdAt || 0),
-    }));
+    const records = result.data.map(toStockRecord);
     return success({ records });
   }
 
@@ -2592,6 +2656,9 @@ exports.main = async (event = {}) => {
       case "createInboundRecord":
       case "createOutboundRecord":
       case "listStockRecords":
+      case "getSharedStockRecord":
+      case "createStockRecordShare":
+      case "revokeStockRecordShare":
       case "listStockBatches":
       case "updateInventoryItemImage":
       case "adjustInventoryItem":

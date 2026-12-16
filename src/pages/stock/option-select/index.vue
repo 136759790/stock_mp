@@ -39,7 +39,7 @@
           <van-field :label="title" required :border="false" :value="newName" maxlength="40"
             :placeholder="`请输入${title}`" @change="handleNameChange" />
         </view>
-        <view v-if="mode === 'supplier'" class="sheet-field supplier-fields">
+        <view v-if="mode === 'supplier' || mode === 'customer'" class="sheet-field supplier-fields">
           <van-field label="手机号" :border="true" :value="supplierPhone" maxlength="20"
             placeholder="请输入手机号（选填）" @change="handleSupplierPhoneChange" />
           <van-field label="地址" :border="false" :value="supplierAddress" maxlength="200"
@@ -75,7 +75,7 @@ import {
   type StockTenantMember,
 } from '@/services/stock'
 
-type OptionType = 'title' | 'supplier' | 'warehouse' | 'recorder' | 'inboundType' | 'outboundType'
+type OptionType = 'title' | 'supplier' | 'customer' | 'warehouse' | 'recorder' | 'inboundType' | 'outboundType'
 interface SelectOption {
   optionId: string
   name: string
@@ -101,6 +101,7 @@ const title = computed(() => ({
   inboundType: '入库类型',
   outboundType: '出库类型',
   supplier: '供应商',
+  customer: '客户',
   warehouse: '存储仓库',
   recorder: '记录人',
 }[mode.value]))
@@ -126,7 +127,7 @@ const FIXED_STOCK_OPTIONS: Record<'inboundType' | 'outboundType', string[]> = {
 
 onLoad((pageOptions) => {
   const value = typeof pageOptions?.mode === 'string' ? pageOptions.mode : 'title'
-  mode.value = ['title', 'supplier', 'warehouse', 'recorder', 'inboundType', 'outboundType'].includes(value)
+  mode.value = ['title', 'supplier', 'customer', 'warehouse', 'recorder', 'inboundType', 'outboundType'].includes(value)
     ? value as OptionType
     : 'title'
   uni.setNavigationBarTitle({ title: `选择${title.value}` })
@@ -142,8 +143,8 @@ async function loadOptions() {
         optionId: `${mode.value}-${index + 1}`,
         name,
       }))
-    } else if (mode.value === 'supplier') {
-      const result = await listStockContacts(tenantId, 'supplier')
+    } else if (mode.value === 'supplier' || mode.value === 'customer') {
+      const result = await listStockContacts(tenantId, mode.value)
       options.value = result.contacts.map((contact) => ({
         optionId: contact.contactId,
         name: contact.name,
@@ -239,10 +240,10 @@ async function createOption() {
   if (!tenantId) return
   saving.value = true
   try {
-    if (mode.value === 'supplier') {
+    if (mode.value === 'supplier' || mode.value === 'customer') {
       const result = await createStockContact(
         tenantId,
-        'supplier',
+        mode.value,
         name,
         supplierPhone.value.trim(),
         supplierAddress.value.trim(),

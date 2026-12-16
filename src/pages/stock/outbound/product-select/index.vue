@@ -53,7 +53,7 @@
                 {{ isMultiSku(item) ? `${item.skus?.length} 个规格` : `编号：${item.code || '未设置'}` }}
               </text>
               <text class="warehouse-stock">库存 {{ item.quantity }}{{ item.unit ? ` ${item.unit}` : '' }}</text>
-              <text v-if="!isMultiSku(item) && getCartEntry(item._id, item.skus?.[0]?.skuId)" class="selection-strategy">
+              <text v-if="!isMultiSku(item) && strategyLabel(getCartEntry(item._id, item.skus?.[0]?.skuId)?.outboundStrategy)" class="selection-strategy">
                 {{ strategyLabel(getCartEntry(item._id, item.skus?.[0]?.skuId)?.outboundStrategy) }}
               </text>
             </view>
@@ -81,7 +81,7 @@
               <view class="sku-sub-main" @click="openProductSheet(item, false, sku)">
                 <text class="sku-sub-name">{{ sku.name }}</text>
                 <text class="sku-sub-code">库存 {{ sku.quantity }}{{ item.unit ? ` ${item.unit}` : '' }}</text>
-                <text v-if="getCartEntry(item._id, sku.skuId)" class="selection-strategy">
+                <text v-if="strategyLabel(getCartEntry(item._id, sku.skuId)?.outboundStrategy)" class="selection-strategy">
                   {{ strategyLabel(getCartEntry(item._id, sku.skuId)?.outboundStrategy) }}
                 </text>
               </view>
@@ -530,6 +530,10 @@ function navigateToBatchSelect(
   applyToCart: boolean,
   sku?: ProductSku | null,
 ) {
+  if (isMultiSku(item) && !sku?.skuId) {
+    uni.showToast({ title: '请先选择商品规格', icon: 'none' })
+    return
+  }
   const maxQuantity = sku ? sku.quantity : item.quantity
   if (!Number.isSafeInteger(quantity) || quantity <= 0 || quantity > maxQuantity) {
     uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
@@ -541,7 +545,7 @@ function navigateToBatchSelect(
     ...(sku?.skuId ? [`skuId=${encodeURIComponent(sku.skuId)}`] : []),
     `productName=${encodeURIComponent(sku && sku.name !== '默认' ? `${item.name} (${sku.name})` : item.name)}`,
     `warehouse=${encodeURIComponent(warehouseName.value)}`,
-    `quantity=${quantity}`,
+    `maxQuantity=${maxQuantity}`,
     `selected=${selected}`,
     `applyToCart=${applyToCart ? '1' : '0'}`,
   ].join('&')
@@ -609,7 +613,7 @@ function handleManualBatchesSelected(payload: {
 function strategyLabel(strategy?: OutboundStrategy) {
   if (strategy === 'expiry') return '先到期先出'
   if (strategy === 'manual') return '手动批次'
-  return '先进先出'
+  return ''
 }
 
 function confirmProduct() {
@@ -783,6 +787,8 @@ function completeSelection() {
   font-weight: 500;
   display: flex;
   align-items: center;
+  justify-content: center;
+  text-align: center;
   box-sizing: border-box;
 }
 
@@ -798,6 +804,7 @@ function completeSelection() {
 }
 
 .category-name {
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   display: -webkit-box;
