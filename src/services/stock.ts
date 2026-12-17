@@ -58,6 +58,74 @@ export interface StockContact {
   address: string
 }
 
+export interface StockCheckSkuSnapshot {
+  skuId: string
+  name: string
+  code?: string
+  barcode?: string
+  quantity: number
+}
+
+export interface StockCheckBatchSnapshot {
+  batchId: string
+  skuId: string
+  skuName: string
+  batchNo: string
+  warehouse: string
+  quantity: number
+  expiryDate: string
+}
+
+export interface StockCheckUnbatchedSnapshot {
+  skuId: string
+  skuName: string
+  quantity: number
+}
+
+export interface StockCheckItemSnapshot {
+  productId: string
+  name: string
+  unit: string
+  quantity: number
+  skus: StockCheckSkuSnapshot[]
+  batches?: StockCheckBatchSnapshot[]
+  unbatched?: StockCheckUnbatchedSnapshot[]
+  requiresExpiry?: boolean
+}
+
+export interface StockCheck {
+  checkId: string
+  mode: 'all' | 'partial'
+  status: 'active' | 'completed' | 'cancelled'
+  warehouse: string
+  selectedProductIds: string[]
+  items: StockCheckItemSnapshot[]
+  counts?: StockCheckCount[]
+  legacyCounts?: StockCheckCount[]
+  createdAt: number
+  completedAt?: number
+}
+
+export interface StockCheckCount {
+  productId: string
+  skuId?: string
+  actualQuantity: number
+  batchId?: string
+  adjustBatchId?: string
+  batchQuantities?: StockCheckBatchCount[]
+  draftId?: string
+  newBatch?: boolean
+  unbatched?: boolean
+  batchNo?: string
+  warehouse?: string
+  expiryDate?: string
+}
+
+export interface StockCheckBatchCount {
+  batchId: string
+  actualQuantity: number
+}
+
 export function listStockContacts(
   tenantId: string,
   type: 'customer' | 'supplier',
@@ -269,6 +337,50 @@ export function adjustStockInventoryItem(
   return callStock('adjustInventoryItem', { id, delta }, tenantId)
 }
 
+export function getStockCheckStatus(
+  tenantId: string,
+): Promise<{ check: StockCheck | null }> {
+  return callStock('getStockCheckStatus', {}, tenantId)
+}
+
+export function listStockChecks(
+  tenantId: string,
+): Promise<{ checks: StockCheck[] }> {
+  return callStock('listStockChecks', {}, tenantId)
+}
+
+export function startStockCheck(
+  tenantId: string,
+  warehouse: string,
+  mode: 'all' | 'partial',
+  productIds: string[] = [],
+): Promise<{ check: StockCheck }> {
+  return callStock('startStockCheck', { warehouse, mode, productIds }, tenantId)
+}
+
+export function saveStockCheckDraft(
+  tenantId: string,
+  checkId: string,
+  counts: StockCheckCount[],
+): Promise<{ counts: StockCheckCount[]; savedAt: number }> {
+  return callStock('saveStockCheckDraft', { checkId, counts }, tenantId)
+}
+
+export function completeStockCheck(
+  tenantId: string,
+  checkId: string,
+  counts: StockCheckCount[],
+): Promise<{ check: null }> {
+  return callStock('completeStockCheck', { checkId, counts }, tenantId)
+}
+
+export function cancelStockCheck(
+  tenantId: string,
+  checkId: string,
+): Promise<{ check: null }> {
+  return callStock('cancelStockCheck', { checkId }, tenantId)
+}
+
 export function listStockOptions(
   tenantId: string,
   type: 'title' | 'supplier' | 'warehouse' | 'inboundType' | 'outboundType',
@@ -374,6 +486,19 @@ export type StockRecord =
     type: 'outbound'
     items: OutboundRecordItem[]
   })
+
+export type StockScanTarget =
+  | { kind: 'record'; recordId: string }
+  | { kind: 'product'; productId: string }
+  | { kind: 'ambiguous' }
+  | { kind: 'notFound' }
+
+export function resolveStockScan(
+  tenantId: string,
+  code: string,
+): Promise<StockScanTarget> {
+  return callStock('resolveStockScan', { code }, tenantId)
+}
 
 export function listStockRecords(
   tenantId: string,

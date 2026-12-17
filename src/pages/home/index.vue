@@ -1,11 +1,13 @@
 <template>
   <view class="page">
     <!-- 登录状态提示 -->
-    <view v-if="authLoading && !authStore.currentTenant" class="status-card">
-      <van-loading type="spinner" color="#1684fc" size="22px" />
-      <view class="status-copy">
-        <text class="status-title">正在静默登录</text>
-        <text class="status-desc">正在安全连接库存服务，请稍候…</text>
+    <view v-if="authLoading && !authStore.currentTenant" class="loading-mask">
+      <view class="loading-panel">
+        <van-loading type="spinner" color="#1684fc" size="22px" />
+        <view class="status-copy">
+          <text class="status-title">正在静默登录</text>
+          <text class="status-desc">正在安全连接库存服务，请稍候…</text>
+        </view>
       </view>
     </view>
 
@@ -126,7 +128,7 @@
           </view>
           <view class="action-copy">
             <text class="action-title">扫码</text>
-            <text class="action-description">扫描商品条码快速定位与操作</text>
+            <text class="action-description">扫描商品条码或入库、出库单号</text>
           </view>
           <van-icon name="arrow" size="16px" color="#9aa2b1" />
         </view>
@@ -174,6 +176,7 @@ import { onShow } from '@dcloudio/uni-app'
 import UniIcons from '@dcloudio/uni-ui/lib/uni-icons/uni-icons.vue'
 import { computed, ref } from 'vue'
 import { listInventory } from '@/services/inventory'
+import { resolveStockScan } from '@/services/stock'
 import { useAuthStore } from '@/stores/auth'
 import type { InventoryItem } from '@/types/inventory'
 
@@ -272,7 +275,7 @@ function handleStockOut() {
 }
 
 function handleCheck() {
-  uni.showToast({ title: '盘点功能正在接入', icon: 'none' })
+  uni.navigateTo({ url: '/pages/stock/check/index' })
 }
 
 function handleTransfer() {
@@ -280,11 +283,84 @@ function handleTransfer() {
 }
 
 function handleScan() {
+  if (!authStore.currentTenant?.tenantId) {
+    uni.showToast({ title: '请先选择工作空间', icon: 'none' })
+    return
+  }
   uni.scanCode({
-    success: (res) => {
-      console.log('扫码结果:', res.result)
+    onlyFromCamera: false,
+    scanType: ['barCode', 'qrCode'],
+    success: (result) => {
+      void resolveScanResult(result.result.trim())
+    },
+    fail: (error) => {
+      if (!error.errMsg?.toLowerCase().includes('cancel')) {
+        uni.showToast({ title: '扫码失败，请重试', icon: 'none' })
+      }
     },
   })
+}
+
+async function resolveScanResult(content: string) {
+  if (!content) {
+    uni.showToast({ title: '未识别到条码内容', icon: 'none' })
+    return
+  }
+
+  const recordId = scanQueryValue(content, 'recordId')
+  if (recordId) {
+    const shareToken = scanQueryValue(content, 'shareToken')
+    openRecordDetail(recordId, shareToken)
+    return
+  }
+
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) {
+    uni.showToast({ title: '请先选择工作空间', icon: 'none' })
+    return
+  }
+
+  let destination = ''
+  let message = ''
+  uni.showLoading({ title: '正在识别', mask: true })
+  try {
+    const target = await resolveStockScan(tenantId, content)
+    if (target.kind === 'record') {
+      destination = `/pages/stock/record-detail/index?recordId=${encodeURIComponent(target.recordId)}`
+    } else if (target.kind === 'product') {
+      destination = `/pages/product/detail/index?id=${encodeURIComponent(target.productId)}`
+    } else if (target.kind === 'ambiguous') {
+      message = '该条码对应多个商品，请检查条码'
+    } else {
+      message = '未找到对应的入库单、出库单或商品'
+    }
+  } catch (error) {
+    message = error instanceof Error ? error.message : '扫码识别失败，请重试'
+  } finally {
+    uni.hideLoading()
+  }
+
+  if (destination) {
+    uni.navigateTo({ url: destination })
+  } else {
+    uni.showToast({ title: message, icon: 'none' })
+  }
+}
+
+function scanQueryValue(content: string, key: string) {
+  const match = new RegExp(`(?:[?&]|^)${key}=([^&#]*)`).exec(content)
+  if (!match) return ''
+  try {
+    return decodeURIComponent(match[1].replace(/\+/g, ' '))
+  } catch {
+    return ''
+  }
+}
+
+function openRecordDetail(recordId: string, shareToken: string) {
+  const query = `recordId=${encodeURIComponent(recordId)}`
+  const shareQuery = shareToken ? `&shareToken=${encodeURIComponent(shareToken)}` : ''
+  uni.navigateTo({ url: `/pages/stock/record-detail/index?${query}${shareQuery}` })
 }
 
 function handleReminderClick() {
@@ -566,16 +642,30 @@ function handleTodoClick() {
   color: #1684fc;
 }
 
-/* 登录加载与错误提示 */
-.status-card {
-  margin-top: 28rpx;
+/* 页面级加载遮罩 */
+.loading-mask {
+  position: fixed;
+  z-index: 100;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40rpx;
+  background: rgba(15, 23, 42, 0.35);
+  box-sizing: border-box;
+}
+
+.loading-panel {
   padding: 28rpx;
-  border-radius: 20rpx;
+  border-radius: 16rpx;
   background: #ffffff;
   display: flex;
   align-items: center;
   gap: 20rpx;
-  box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.04);
+  box-shadow: 0 12rpx 36rpx rgba(15, 23, 42, 0.16);
 }
 
 .status-copy {

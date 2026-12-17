@@ -153,6 +153,36 @@
       }
     },
     {
+      "path": "pages/stock/check/index",
+      "style": {
+        "navigationBarTitleText": "盘点列表",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-loading": "/wxcomponents/vant/loading/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/check/create/index",
+      "style": {
+        "navigationBarTitleText": "新增盘点",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
+      }
+    },
+    {
+      "path": "pages/stock/check/count/index",
+      "style": {
+        "navigationBarTitleText": "实盘数量",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
+      }
+    },
+    {
       "path": "pages/stock/success/index",
       "style": {
         "navigationBarTitleText": "操作成功",

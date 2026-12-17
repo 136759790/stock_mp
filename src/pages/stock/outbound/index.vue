@@ -96,6 +96,7 @@ import { onLoad, onUnload } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
 import {
   createOutboundRecord,
+  getStockCheckStatus,
   listStockContacts,
   listStockOptions,
   type OutboundRecordItem,
@@ -298,6 +299,11 @@ async function save() {
   }
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
+  const checkStatus = await getStockCheckStatus(tenantId)
+  if (checkStatus.check) {
+    uni.showToast({ title: '盘点进行中，盘点完成前不能出库', icon: 'none' })
+    return
+  }
 
   saving.value = true
   try {

@@ -22,6 +22,7 @@ const CONTACT_COLLECTION = "st_contacts";
 const WAREHOUSE_COLLECTION = "st_warehouses";
 const RECORD_COLLECTION = "st_stock_records";
 const BATCH_COLLECTION = "st_stock_batches";
+const CHECK_COLLECTION = "st_stock_checks";
 const FIXED_STOCK_TYPES = {
   inbound: ["采购入库", "退货入库", "调拨入库", "盘点入库"],
   outbound: ["销售出库", "采购退货", "调拨出库", "盘点出库"],
@@ -187,6 +188,263 @@ async function getAllQueryData(query) {
     offset += result.data.length;
   }
   return data;
+}
+
+async function buildStockCheckSnapshots(tenantId, selectedItems, warehouse = "") {
+  await ensureCollection(BATCH_COLLECTION);
+  const allBatches = await getAllQueryData(
+    db.collection(BATCH_COLLECTION).where({ tenantId }).orderBy("createdAt", "desc"),
+  );
+  const activeBatches = allBatches.filter(
+    (batch) =>
+      (!batch.status || batch.status === "active") &&
+      (!warehouse || batch.warehouse === warehouse) &&
+      Number(batch.remainingQuantity || 0) > 0,
+  );
+  return selectedItems.map((item) => {
+    const itemBatches = activeBatches
+      .filter((batch) => batch.productId === item._id)
+      .map((batch) => ({
+        batchId: batch._id,
+        skuId: batch.skuId || "",
+        skuName: batch.skuName || "",
+        batchNo: batch.batchNo || "",
+        warehouse: batch.warehouse || "",
+        quantity: Number(batch.remainingQuantity || 0),
+        expiryDate: batch.expiryDate || "",
+      }));
+    const skus = Array.isArray(item.skus) && item.skus.length
+      ? item.skus.map((sku) => ({
+          skuId: sku.skuId || "",
+          name: sku.name || "默认",
+          code: sku.code || "",
+          barcode: sku.barcode || "",
+          quantity: Number(sku.quantity || 0),
+        }))
+      : [{
+          skuId: "",
+          name: "默认",
+          code: item.code || "",
+          barcode: item.barcode || "",
+          quantity: Number(item.quantity || 0),
+        }];
+    const batchTotals = new Map();
+    for (const batch of itemBatches) {
+      batchTotals.set(
+        batch.skuId,
+        (batchTotals.get(batch.skuId) || 0) + batch.quantity,
+      );
+    }
+    const warehouseSkus = skus.map((sku) => ({
+      ...sku,
+      quantity: batchTotals.get(sku.skuId) || 0,
+    }));
+    return {
+      productId: item._id,
+      name: item.name || "",
+      unit: item.unit || "件",
+      quantity: warehouseSkus.reduce((total, sku) => total + sku.quantity, 0),
+      skus: warehouseSkus,
+      batches: itemBatches,
+      unbatched: [],
+      requiresExpiry: Boolean(item.requiresExpiry),
+    };
+  });
+}
+
+async function getActiveStockCheck(tenantId) {
+  await ensureCollection(CHECK_COLLECTION);
+  const result = await db
+    .collection(CHECK_COLLECTION)
+    .where({ tenantId, status: "active" })
+    .limit(1)
+    .get();
+  let check = result.data[0] || null;
+  if (
+    check &&
+    (check.items || []).some(
+      (item) => !Array.isArray(item.batches) || !Array.isArray(item.unbatched),
+    )
+  ) {
+    const selectedIds = new Set(
+      check.selectedProductIds || (check.items || []).map((item) => item.productId),
+    );
+    await ensureCollection(ITEM_COLLECTION);
+    const inventory = await getAllQueryData(
+      db.collection(ITEM_COLLECTION).where({ tenantId }),
+    );
+    const selectedItems = inventory.filter((item) => selectedIds.has(item._id));
+    const snapshots = await buildStockCheckSnapshots(
+      tenantId,
+      selectedItems,
+      check.warehouse || "",
+    );
+    const legacyCounts = check.legacyCounts || check.counts || [];
+    const updatedAt = Date.now();
+    await db.collection(CHECK_COLLECTION).doc(check._id).update({
+      data: {
+        items: snapshots,
+        counts: [],
+        ...(legacyCounts.length ? { legacyCounts } : {}),
+        updatedAt,
+      },
+    });
+    check = {
+      ...check,
+      items: snapshots,
+      counts: [],
+      legacyCounts,
+      updatedAt,
+    };
+  }
+  return check;
+}
+
+function allocateStockCheckQuantity(batches, actualQuantity, preferredBatchId = "") {
+  const orderedBatches = [...batches];
+  const preferredIndex = orderedBatches.findIndex(
+    (batch) => batch.batchId === preferredBatchId,
+  );
+  if (preferredIndex > 0) {
+    orderedBatches.unshift(...orderedBatches.splice(preferredIndex, 1));
+  }
+  const quantities = new Map(
+    orderedBatches.map((batch) => [batch.batchId, batch.quantity]),
+  );
+  const bookQuantity = orderedBatches.reduce(
+    (total, batch) => total + batch.quantity,
+    0,
+  );
+  const difference = actualQuantity - bookQuantity;
+  if (difference > 0 && orderedBatches.length) {
+    const newestBatch = orderedBatches[0];
+    quantities.set(
+      newestBatch.batchId,
+      (quantities.get(newestBatch.batchId) || 0) + difference,
+    );
+  } else if (difference < 0) {
+    let remaining = -difference;
+    for (const batch of orderedBatches) {
+      const current = quantities.get(batch.batchId) || 0;
+      const reduction = Math.min(current, remaining);
+      quantities.set(batch.batchId, current - reduction);
+      remaining -= reduction;
+      if (remaining === 0) break;
+    }
+  }
+  return batches.map((batch) => ({
+    batchId: batch.batchId,
+    actualQuantity: quantities.get(batch.batchId) || 0,
+  }));
+}
+
+async function normalizeStockCheckCounts(check, rawCounts) {
+  const snapshotsByProduct = new Map(
+    (check.items || []).map((item) => [item.productId, item]),
+  );
+  const seenCounts = new Set();
+  const normalizedCounts = [];
+  for (const count of rawCounts) {
+    if (!count || typeof count !== "object" || Array.isArray(count)) {
+      return { error: "盘点明细格式无效" };
+    }
+    const productId = typeof count.productId === "string" ? count.productId.trim() : "";
+    const skuId = typeof count.skuId === "string" ? count.skuId.trim() : "";
+    const adjustBatchId =
+      typeof count.adjustBatchId === "string" ? count.adjustBatchId.trim() : "";
+    const actualQuantity = Number(count.actualQuantity);
+    const snapshot = snapshotsByProduct.get(productId);
+    const sku = (snapshot?.skus || []).find((item) => (item.skuId || "") === skuId);
+    const skuBatches = (snapshot?.batches || []).filter(
+      (item) => (item.skuId || "") === skuId,
+    );
+    if (
+      !snapshot ||
+      !sku ||
+      !Number.isSafeInteger(actualQuantity) ||
+      actualQuantity < 0 ||
+      actualQuantity > 999999999
+    ) {
+      return { error: "盘点数量无效" };
+    }
+
+    if (
+      adjustBatchId &&
+      !skuBatches.some((batch) => batch.batchId === adjustBatchId)
+    ) {
+      return { error: "调整批次无效，请刷新盘点数据" };
+    }
+
+    const countKey = `sku:${productId}:${skuId}`;
+    if (seenCounts.has(countKey)) {
+      return { error: "盘点明细重复" };
+    }
+    seenCounts.add(countKey);
+
+    const normalized = { productId, skuId, actualQuantity };
+    if (adjustBatchId) normalized.adjustBatchId = adjustBatchId;
+    let batchQuantities;
+    if (Array.isArray(count.batchQuantities)) {
+      const seenBatches = new Set();
+      batchQuantities = [];
+      for (const batchCount of count.batchQuantities) {
+        const batchId =
+          batchCount && typeof batchCount.batchId === "string"
+            ? batchCount.batchId.trim()
+            : "";
+        const batch = skuBatches.find((item) => item.batchId === batchId);
+        const quantity = Number(batchCount?.actualQuantity);
+        if (
+          !batch ||
+          seenBatches.has(batchId) ||
+          !Number.isSafeInteger(quantity) ||
+          quantity < 0 ||
+          quantity > 999999999
+        ) {
+          return { error: "批次实盘数量无效" };
+        }
+        seenBatches.add(batchId);
+        batchQuantities.push({ batchId, actualQuantity: quantity });
+      }
+      if (
+        seenBatches.size !== skuBatches.length ||
+        (skuBatches.length > 0 &&
+          batchQuantities.reduce((total, entry) => total + entry.actualQuantity, 0) !==
+            actualQuantity)
+      ) {
+        return { error: "批次数量合计必须等于实盘总数量" };
+      }
+    } else if (skuBatches.length) {
+      batchQuantities = allocateStockCheckQuantity(
+        skuBatches,
+        actualQuantity,
+        adjustBatchId,
+      );
+    } else {
+      batchQuantities = [];
+    }
+    normalized.batchQuantities = batchQuantities;
+    if (skuBatches.length === 0 && actualQuantity > 0) {
+      const batchNo =
+        typeof count.batchNo === "string" ? count.batchNo.trim() : "";
+      const expiryDate =
+        typeof count.expiryDate === "string" ? count.expiryDate.trim() : "";
+      if (batchNo.length > 64) {
+        return { error: "批次号最多可输入 64 个字符" };
+      }
+      if (expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
+        return { error: "到期日期格式无效" };
+      }
+      if (snapshot.requiresExpiry && !expiryDate) {
+        return { error: `${snapshot.name}需要填写新增批次的到期日期` };
+      }
+      normalized.newBatch = true;
+      normalized.batchNo = batchNo;
+      normalized.expiryDate = expiryDate;
+    }
+    normalizedCounts.push(normalized);
+  }
+  return { counts: normalizedCounts };
 }
 
 async function getProductIdsForGroup(productCollection, tenantId, groupId) {
@@ -890,10 +1148,370 @@ async function handleInventoryAction(action, event, openid) {
     action !== "listStockOptions" &&
     action !== "listStockContacts" &&
     action !== "listStockRecords" &&
+    action !== "resolveStockScan" &&
     action !== "listStockBatches" &&
     !["admin", "owner", "operator"].includes(member.role)
   ) {
     return failure(403, "当前成员没有库存操作权限");
+  }
+
+  const stockMutationActions = [
+    "createInventoryItem",
+    "addProductSku",
+    "createInboundRecord",
+    "createOutboundRecord",
+    "adjustInventoryItem",
+  ];
+  if (stockMutationActions.includes(action)) {
+    const activeCheck = await getActiveStockCheck(tenantId);
+    if (activeCheck) {
+      return failure(409, "盘点进行中，盘点完成前不能出入库或修改库存");
+    }
+  }
+
+  if (
+    action === "getStockCheckStatus" ||
+    action === "listStockChecks"
+  ) {
+    await ensureCollection(CHECK_COLLECTION);
+    if (action === "getStockCheckStatus") {
+      const activeCheck = await getActiveStockCheck(tenantId);
+      return success({ check: activeCheck ? {
+        checkId: activeCheck._id,
+        mode: activeCheck.mode,
+        status: activeCheck.status,
+        warehouse: activeCheck.warehouse || "",
+        selectedProductIds: activeCheck.selectedProductIds || [],
+        items: activeCheck.items || [],
+        counts: activeCheck.counts || [],
+        legacyCounts: activeCheck.legacyCounts || [],
+        createdAt: activeCheck.createdAt,
+      } : null });
+    }
+    const checks = await getAllQueryData(
+      db
+        .collection(CHECK_COLLECTION)
+        .where({ tenantId })
+        .orderBy("createdAt", "desc"),
+    );
+    return success({
+      checks: checks.map((check) => ({
+        checkId: check._id,
+        mode: check.mode,
+        status: check.status,
+        warehouse: check.warehouse || "",
+        selectedProductIds: check.selectedProductIds || [],
+        items: check.items || [],
+        counts: check.counts || [],
+        createdAt: check.createdAt,
+        completedAt: check.completedAt || 0,
+      })),
+    });
+  }
+
+  if (action === "startStockCheck") {
+    const activeCheck = await getActiveStockCheck(tenantId);
+    if (activeCheck) {
+      return failure(409, "已有盘点正在进行，请先完成或取消");
+    }
+
+    const mode = data.mode === "partial" ? "partial" : "all";
+    const warehouseName =
+      typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    if (!warehouseName) {
+      return failure(400, "请先选择盘点仓库");
+    }
+    await ensureCollection(WAREHOUSE_COLLECTION);
+    const warehouseResult = await db
+      .collection(WAREHOUSE_COLLECTION)
+      .where({ tenantId, name: warehouseName })
+      .limit(1)
+      .get();
+    if (!warehouseResult.data.length) {
+      return failure(400, "所选仓库不存在，请刷新后重试");
+    }
+    const requestedIds = Array.isArray(data.productIds)
+      ? data.productIds.filter((id) => typeof id === "string").map((id) => id.trim()).filter(Boolean)
+      : [];
+    await ensureCollection(ITEM_COLLECTION);
+    const inventory = await getAllQueryData(
+      db.collection(ITEM_COLLECTION).where({ tenantId }).orderBy("updatedAt", "desc"),
+    );
+    const selectedSet = new Set(requestedIds);
+    const selectedItems = mode === "all"
+      ? inventory
+      : inventory.filter((item) => selectedSet.has(item._id));
+    if (mode === "partial" && selectedItems.length === 0) {
+      return failure(400, "请至少选择一个盘点商品");
+    }
+
+    const now = Date.now();
+    const snapshots = await buildStockCheckSnapshots(
+      tenantId,
+      selectedItems,
+      warehouseName,
+    );
+    const check = {
+      tenantId,
+      mode,
+      status: "active",
+      warehouse: warehouseName,
+      selectedProductIds: snapshots.map((item) => item.productId),
+      items: snapshots,
+      counts: [],
+      createdBy: openid,
+      createdByName: await getCreatedByName(openid),
+      createdAt: now,
+      updatedAt: now,
+    };
+    const result = await db.collection(CHECK_COLLECTION).add({ data: check });
+    return success({
+      check: {
+        checkId: result._id,
+        mode,
+        status: "active",
+        warehouse: warehouseName,
+        selectedProductIds: check.selectedProductIds,
+        items: snapshots,
+        counts: [],
+        createdAt: now,
+      },
+    }, "盘点已开始，库存已锁定");
+  }
+
+  if (action === "saveStockCheckDraft") {
+    const checkId = typeof data.checkId === "string" ? data.checkId.trim() : "";
+    const counts = Array.isArray(data.counts) ? data.counts : [];
+    if (!checkId) {
+      return failure(400, "盘点编号无效");
+    }
+    if (counts.length > 5000) {
+      return failure(400, "暂存数量过多");
+    }
+
+    const activeCheck = await getActiveStockCheck(tenantId);
+    if (!activeCheck || activeCheck._id !== checkId) {
+      return failure(404, "没有可暂存的进行中盘点");
+    }
+    const normalized = await normalizeStockCheckCounts(activeCheck, counts);
+    if (normalized.error) return failure(400, normalized.error);
+
+    const savedAt = Date.now();
+    await db.collection(CHECK_COLLECTION).doc(checkId).update({
+      data: { counts: normalized.counts, updatedAt: savedAt },
+    });
+    return success({ counts: normalized.counts, savedAt }, "盘点数据已暂存");
+  }
+
+  if (action === "cancelStockCheck") {
+    const checkId = typeof data.checkId === "string" ? data.checkId.trim() : "";
+    if (!checkId) {
+      return failure(400, "盘点编号无效");
+    }
+    const activeCheck = await getActiveStockCheck(tenantId);
+    if (!activeCheck || activeCheck._id !== checkId) {
+      return failure(404, "没有可取消的进行中盘点");
+    }
+    await db.collection(CHECK_COLLECTION).doc(checkId).update({
+      data: { status: "cancelled", updatedAt: Date.now(), completedAt: Date.now() },
+    });
+    return success({ check: null }, "盘点已取消，库存已解锁");
+  }
+
+  if (action === "completeStockCheck") {
+    const checkId = typeof data.checkId === "string" ? data.checkId.trim() : "";
+    const rawCounts = Array.isArray(data.counts) ? data.counts : [];
+    if (!checkId) {
+      return failure(400, "盘点编号无效");
+    }
+    const activeCheck = await getActiveStockCheck(tenantId);
+    if (!activeCheck || activeCheck._id !== checkId) {
+      return failure(404, "没有可完成的进行中盘点");
+    }
+
+    const normalized = await normalizeStockCheckCounts(activeCheck, rawCounts);
+    if (normalized.error) return failure(400, normalized.error);
+    const counts = normalized.counts;
+    const countBySku = new Map();
+    for (const count of counts) {
+      countBySku.set(`${count.productId}::${count.skuId || ""}`, count);
+    }
+
+    for (const snapshot of activeCheck.items || []) {
+      for (const sku of snapshot.skus || []) {
+        if (!countBySku.has(`${snapshot.productId}::${sku.skuId || ""}`)) {
+          return failure(400, `请先盘点 ${snapshot.name} · ${sku.name}`);
+        }
+      }
+    }
+
+    await ensureCollection(BATCH_COLLECTION);
+    const createdByName = await getCreatedByName(openid);
+    const datePrefix = new Date(Date.now() + 8 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 10);
+    const transaction = await db.startTransaction();
+    try {
+      for (const snapshot of activeCheck.items || []) {
+        const itemResult = await transaction
+          .collection(ITEM_COLLECTION)
+          .doc(snapshot.productId)
+          .get();
+        const existing = itemResult.data;
+        if (!existing) {
+          await transaction.rollback();
+          return failure(404, "盘点商品已不存在");
+        }
+
+        const batchResult = await getAllQueryData(
+          transaction
+            .collection(BATCH_COLLECTION)
+            .where({ tenantId, productId: snapshot.productId }),
+        );
+        const remainingByBatch = new Map(
+          batchResult.map((batch) => [
+            batch._id,
+            Number(batch.remainingQuantity || 0),
+          ]),
+        );
+        for (const batchSnapshot of snapshot.batches || []) {
+          const batch = batchResult.find((entry) => entry._id === batchSnapshot.batchId);
+          if (!batch || batch.warehouse !== activeCheck.warehouse) {
+            await transaction.rollback();
+            return failure(409, "盘点批次已变化，请取消后重新开始盘点");
+          }
+        }
+
+        const addedBatches = [];
+        for (const sku of snapshot.skus || []) {
+          const skuId = sku.skuId || "";
+          const count = countBySku.get(`${snapshot.productId}::${skuId}`);
+          const skuBatches = (snapshot.batches || []).filter(
+            (batch) => (batch.skuId || "") === skuId,
+          );
+          const bookQuantity = skuBatches.reduce(
+            (total, batch) => total + batch.quantity,
+            0,
+          );
+          const delta = count.actualQuantity - bookQuantity;
+          if (skuBatches.length) {
+            const actualByBatch = new Map(
+              (count.batchQuantities || []).map((entry) => [
+                entry.batchId,
+                entry.actualQuantity,
+              ]),
+            );
+            for (const batchSnapshot of skuBatches) {
+              const batch = batchResult.find(
+                (entry) => entry._id === batchSnapshot.batchId,
+              );
+              if (!batch || batch.warehouse !== activeCheck.warehouse) {
+                await transaction.rollback();
+                return failure(409, "盘点批次已变化，请取消后重新开始盘点");
+              }
+              const remainingQuantity = actualByBatch.get(batch._id);
+              if (!Number.isSafeInteger(remainingQuantity)) {
+                await transaction.rollback();
+                return failure(409, "批次实盘数量无效，请重新录入");
+              }
+              await transaction.collection(BATCH_COLLECTION).doc(batch._id).update({
+                data: {
+                  remainingQuantity,
+                  status: remainingQuantity === 0 ? "depleted" : "active",
+                  updatedAt: Date.now(),
+                },
+              });
+              remainingByBatch.set(batch._id, remainingQuantity);
+            }
+          } else if (delta > 0) {
+            const now = Date.now();
+            const batchNo =
+              count.batchNo ||
+              `C${String(now).slice(-8)}${String(addedBatches.length + 1).padStart(2, "0")}`;
+            const batchData = {
+              tenantId,
+              productId: snapshot.productId,
+              skuId,
+              skuName: sku.name || "默认",
+              productName: snapshot.name,
+              productCode: existing.code || "",
+              batchNo,
+              warehouse: activeCheck.warehouse,
+              inboundDate: datePrefix,
+              productionDate: "",
+              shelfLifeDays: 0,
+              expiryDate: count.expiryDate || "",
+              initialQuantity: delta,
+              remainingQuantity: count.actualQuantity,
+              inboundRecordId: "",
+              status: "active",
+              createdBy: openid,
+              createdByName,
+              createdAt: now,
+              updatedAt: now,
+              stockCheckId: checkId,
+            };
+            const added = await transaction
+              .collection(BATCH_COLLECTION)
+              .add({ data: batchData });
+            addedBatches.push({
+              skuId,
+              quantity: count.actualQuantity,
+              batchId: added._id,
+            });
+            remainingByBatch.set(added._id, count.actualQuantity);
+          }
+        }
+
+        const quantityBySku = new Map();
+        let nextQuantity = 0;
+        for (const batch of batchResult) {
+          const quantity = remainingByBatch.get(batch._id) || 0;
+          const skuId = batch.skuId || "";
+          quantityBySku.set(skuId, (quantityBySku.get(skuId) || 0) + quantity);
+          nextQuantity += quantity;
+        }
+        for (const addedBatch of addedBatches) {
+          const skuId = addedBatch.skuId;
+          quantityBySku.set(
+            skuId,
+            (quantityBySku.get(skuId) || 0) + addedBatch.quantity,
+          );
+          nextQuantity += addedBatch.quantity;
+        }
+        const existingSkus = Array.isArray(existing.skus) ? existing.skus : [];
+        const nextSkus = existingSkus.map((sku) => ({
+          ...sku,
+          quantity: quantityBySku.get(sku.skuId || "") || 0,
+        }));
+        await transaction.collection(ITEM_COLLECTION).doc(snapshot.productId).update({
+          data: {
+            quantity: nextQuantity,
+            ...(existingSkus.length ? { skus: nextSkus } : {}),
+            updatedAt: Date.now(),
+          },
+        });
+      }
+      const completedAt = Date.now();
+      await transaction.collection(CHECK_COLLECTION).doc(checkId).update({
+        data: {
+          status: "completed",
+          counts,
+          completedAt,
+          updatedAt: completedAt,
+        },
+      });
+      await transaction.commit();
+    } catch (error) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error("盘点事务回滚失败", rollbackError);
+      }
+      throw error;
+    }
+
+    return success({ check: null }, "盘点完成，库存已更新并解锁");
   }
 
   if (action === "createStockRecordShare" || action === "revokeStockRecordShare") {
@@ -930,6 +1548,50 @@ async function handleInventoryAction(action, event, openid) {
       });
     }
     return success({ shareToken }, "单据分享链接已准备");
+  }
+
+  if (action === "resolveStockScan") {
+    const code = typeof data.code === "string" ? data.code.trim() : "";
+    if (!code) return failure(400, "扫码内容不能为空");
+
+    await ensureCollection(RECORD_COLLECTION);
+    const recordResult = await db
+      .collection(RECORD_COLLECTION)
+      .where({ tenantId, _id: code })
+      .limit(1)
+      .get();
+    if (recordResult.data[0]) {
+      return success({
+        kind: "record",
+        recordId: recordResult.data[0]._id,
+      });
+    }
+
+    const productResult = await db
+      .collection(ITEM_COLLECTION)
+      .where(
+        _.and([
+          { tenantId },
+          _.or([
+            { code },
+            { barcode: code },
+            { "skus.code": code },
+            { "skus.barcode": code },
+          ]),
+        ]),
+      )
+      .limit(2)
+      .get();
+    if (productResult.data.length > 1) {
+      return success({ kind: "ambiguous" });
+    }
+    if (productResult.data[0]) {
+      return success({
+        kind: "product",
+        productId: productResult.data[0]._id,
+      });
+    }
+    return success({ kind: "notFound" });
   }
 
   if (action === "listStockRecords") {
@@ -2653,9 +3315,16 @@ exports.main = async (event = {}) => {
       case "createStockOption":
       case "listStockContacts":
       case "createStockContact":
+      case "getStockCheckStatus":
+      case "listStockChecks":
+      case "startStockCheck":
+      case "saveStockCheckDraft":
+      case "completeStockCheck":
+      case "cancelStockCheck":
       case "createInboundRecord":
       case "createOutboundRecord":
       case "listStockRecords":
+      case "resolveStockScan":
       case "getSharedStockRecord":
       case "createStockRecordShare":
       case "revokeStockRecordShare":

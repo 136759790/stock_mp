@@ -194,7 +194,7 @@
 import { computed, ref } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
-import { createInboundRecord, type InboundRecordItem } from '@/services/stock'
+import { createInboundRecord, getStockCheckStatus, type InboundRecordItem } from '@/services/stock'
 import { listStockContacts, listStockOptions } from '@/services/stock'
 import { listInventory } from '@/services/inventory'
 import { cloudService } from '@/services/CloudService'
@@ -543,6 +543,11 @@ async function save() {
 
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
+  const checkStatus = await getStockCheckStatus(tenantId)
+  if (checkStatus.check) {
+    uni.showToast({ title: '盘点进行中，盘点完成前不能入库', icon: 'none' })
+    return
+  }
 
   saving.value = true
   try {

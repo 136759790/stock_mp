@@ -104,8 +104,7 @@
 
     <view v-if="record && !loading" class="footer-bar">
       <view class="footer-button" hover-class="footer-button--hover" @click="exportAndShareExcel">
-        <van-icon name="printer" size="18px" color="#1f2937" />
-        <text>Excel三联</text>
+      <text>打印</text>
       </view>
       <button class="footer-button share-button" :disabled="!shareToken" open-type="share">
         <van-icon name="share" size="18px" color="#1f2937" />
@@ -243,7 +242,7 @@ onLoad((options) => {
 
 onShareAppMessage(() => ({
   title: record.value
-    ? `${record.value.type === 'inbound' ? '入库' : '出库'}单号 ${record.value.recordId}`
+    ? `${record.value.type === 'inbound' ? '入库' : '出库'}单据详情`
     : '出入库单据详情',
   path: `/pages/stock/record-detail/index?recordId=${encodeURIComponent(recordId.value)}&shareToken=${encodeURIComponent(shareToken.value)}`,
 }))
