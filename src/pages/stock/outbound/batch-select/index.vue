@@ -4,7 +4,9 @@
       <text class="product-name">{{ productName || '商品批次' }}</text>
       <text class="summary-line">仓库：{{ warehouseName || '未选择' }}</text>
       <text class="summary-line">最多可选 {{ selectionLimit }} 件 · 当前已选 {{ selectedTotal }} 件</text>
-      <text class="summary-line">确认后将按已选批次数量覆盖原出库数量</text>
+      <text class="summary-line">
+        确认后将按已选批次数量覆盖原{{ isTransferFlow ? '调拨' : '出库' }}数量
+      </text>
       <text v-if="availableTotal < maxQuantity" class="summary-warning">
         当前仓库批次库存不足，最多可选 {{ selectionLimit }} 件
       </text>
@@ -61,6 +63,7 @@ const productName = ref('')
 const warehouseName = ref('')
 const maxQuantity = ref(0)
 const applyToCart = ref(false)
+const isTransferFlow = ref(false)
 const batches = ref<StockBatch[]>([])
 const selectedQuantities = ref<Record<string, number>>({})
 const loading = ref(false)
@@ -75,6 +78,8 @@ const availableTotal = computed(() =>
 const selectionLimit = computed(() => Math.min(maxQuantity.value, availableTotal.value))
 
 onLoad((options) => {
+  isTransferFlow.value = options?.workflow === 'transfer'
+  if (isTransferFlow.value) uni.setNavigationBarTitle({ title: '选择调拨批次' })
   productId.value = typeof options?.productId === 'string' ? options.productId : ''
   skuId.value = typeof options?.skuId === 'string' ? decodeOption(options.skuId) : ''
   productName.value = decodeOption(options?.productName)
@@ -95,7 +100,7 @@ onLoad((options) => {
   }
 
   if (!productId.value || !warehouseName.value || maxQuantity.value === 0) {
-    errorMessage.value = '商品、仓库或出库数量无效'
+    errorMessage.value = `商品、仓库或${isTransferFlow.value ? '调拨' : '出库'}数量无效`
     return
   }
   void loadBatches(selected)
@@ -227,7 +232,7 @@ function confirmSelection() {
       batchNo: batch.batchNo,
       quantity: selectedQuantity(batch),
     }))
-  uni.$emit('stock:outbound-batches-selected', {
+  uni.$emit(isTransferFlow.value ? 'stock:transfer-batches-selected' : 'stock:outbound-batches-selected', {
     productId: productId.value,
     ...(skuId.value ? { skuId: skuId.value } : {}),
     quantity: selectedTotal.value,

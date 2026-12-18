@@ -16,22 +16,27 @@
       <text>加载中...</text>
     </view>
     <view v-else-if="filteredRecords.length === 0" class="state-card">
-      <text class="empty-title">暂无出入库单据</text>
-      <text class="empty-description">新建入库或出库后，单据会显示在这里</text>
+      <text class="empty-title">暂无库存单据</text>
+      <text class="empty-description">新建入库、出库或调拨后，单据会显示在这里</text>
     </view>
     <view v-else class="record-list">
       <view v-for="record in filteredRecords" :key="record.recordId" class="record-card"
         hover-class="record-card--hover" @click="openRecord(record.recordId)">
         <view class="record-header">
           <view class="record-title-row">
-            <text class="record-kind" :class="record.type">{{ record.type === 'inbound' ? '入库' : '出库' }}</text>
+            <text class="record-kind" :class="record.type">
+              {{ record.type === 'inbound' ? '入库' : record.type === 'outbound' ? '出库' : '调拨' }}
+            </text>
             <text class="record-title">{{ record.title }}</text>
           </view>
           <text class="record-date">{{ record.date }}</text>
         </view>
         <view class="record-body">
-          <text class="record-line">仓库：{{ record.warehouse || '未设置' }}</text>
-          <text v-if="record.supplier" class="record-line">
+          <text v-if="record.type === 'transfer'" class="record-line">
+            仓库：{{ record.sourceWarehouse || record.warehouse || '未设置' }} → {{ record.destinationWarehouse || '未设置' }}
+          </text>
+          <text v-else class="record-line">仓库：{{ record.warehouse || '未设置' }}</text>
+          <text v-if="record.type !== 'transfer' && record.supplier" class="record-line">
             {{ record.type === 'outbound' ? '客户' : '供应商' }}：{{ record.supplier }}
           </text>
           <text class="record-line">商品：{{ record.items.length }} 种，共 {{ record.totalQuantity }} 件</text>
@@ -47,7 +52,7 @@ import { onShow } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
 import { listStockRecords, type StockRecord } from '@/services/stock'
 
-type RecordTab = 'all' | 'inbound' | 'outbound'
+type RecordTab = 'all' | 'inbound' | 'outbound' | 'transfer'
 
 const authStore = useAuthStore()
 const loading = ref(false)
@@ -57,6 +62,7 @@ const tabs: { key: RecordTab; label: string }[] = [
   { key: 'all', label: '全部' },
   { key: 'inbound', label: '入库' },
   { key: 'outbound', label: '出库' },
+  { key: 'transfer', label: '调拨' },
 ]
 
 const filteredRecords = computed(() =>
@@ -188,6 +194,10 @@ function openRecord(recordId: string) {
 .record-kind.outbound {
   background: #edf5ff;
   color: #1684fc;
+}
+.record-kind.transfer {
+  background: #dbeafe;
+  color: #1d4ed8;
 }
 .record-title,
 .record-date {

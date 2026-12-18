@@ -299,9 +299,12 @@ async function save() {
   }
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
-  const checkStatus = await getStockCheckStatus(tenantId)
+  const checkStatus = await getStockCheckStatus(tenantId, {
+    warehouse: warehouseName.value,
+    productIds: goods.value.map((item) => item.productId),
+  })
   if (checkStatus.check) {
-    uni.showToast({ title: '盘点进行中，盘点完成前不能出库', icon: 'none' })
+    uni.showToast({ title: `商品正在${checkStatus.check.warehouse}盘点，暂不能出库`, icon: 'none' })
     return
   }
 

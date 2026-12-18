@@ -177,7 +177,7 @@
 </template>
 
 <script setup lang="ts">
-import { onLoad } from '@dcloudio/uni-app'
+import { onLoad, onShow } from '@dcloudio/uni-app'
 import { reactive, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { listInventory } from '@/services/inventory'
@@ -217,7 +217,10 @@ onLoad((options) => {
   productId.value =
     typeof options?.id === 'string' ? decodeURIComponent(options.id) : ''
   uni.setNavigationBarTitle({ title: '商品详情' })
-  void loadDetail()
+})
+
+onShow(() => {
+  if (productId.value) void loadDetail()
 })
 
 async function loadDetail() {
@@ -359,11 +362,17 @@ function toggleAuxiliary() {
 }
 
 function handleStockCorrection() {
-  uni.showToast({ title: '库存校正功能待接入', icon: 'none' })
+  if (!item.value) return
+  uni.navigateTo({
+    url: `/pages/product/stock-correction/index?id=${encodeURIComponent(item.value._id)}`,
+  })
 }
 
 function handleViewRecords() {
-  uni.showToast({ title: '库存记录功能待接入', icon: 'none' })
+  if (!item.value) return
+  uni.navigateTo({
+    url: `/pages/product/stock-movements/index?id=${encodeURIComponent(item.value._id)}`,
+  })
 }
 
 function handleMoreSelect(event: { detail?: MoreAction }) {
@@ -377,11 +386,21 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
   }
   if (key) {
     if (key === 'inbound') {
-      uni.navigateTo({ url: '/pages/stock/inbound/index' })
+      if (!item.value) return
+      uni.navigateTo({
+        url: `/pages/stock/inbound/index?productId=${encodeURIComponent(item.value._id)}`,
+      })
       return
     }
     if (key === 'outbound') {
       uni.navigateTo({ url: '/pages/stock/outbound/index' })
+      return
+    }
+    if (key === 'edit') {
+      if (!item.value) return
+      uni.navigateTo({
+        url: `/pages/product/create/index?id=${encodeURIComponent(item.value._id)}`,
+      })
       return
     }
     uni.showToast({ title: `${labels[key]}功能待接入`, icon: 'none' })

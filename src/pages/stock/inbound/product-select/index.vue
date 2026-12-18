@@ -148,6 +148,7 @@ const selectedSecondaryId = ref('')
 const keyword = ref('')
 const cart = ref<Record<string, CartEntry>>({})
 const expandedProductIds = ref<Record<string, boolean>>({})
+const focusProductId = ref('')
 
 const primaryGroups = computed(() => groups.value.filter((group) => !group.parentId))
 const secondaryGroups = computed(() =>
@@ -188,6 +189,8 @@ const totalQuantity = computed(() =>
 )
 
 onLoad((pageOptions) => {
+  focusProductId.value =
+    typeof pageOptions?.focusProductId === 'string' ? pageOptions.focusProductId : ''
   try {
     const selected = typeof pageOptions?.selected === 'string'
       ? JSON.parse(decodeURIComponent(pageOptions.selected))
@@ -239,6 +242,13 @@ async function loadData() {
     ])
     items.value = inventory
     groups.value = groupResult.groups
+    if (focusProductId.value) {
+      const focusedProduct = inventory.find((item) => item._id === focusProductId.value)
+      if (focusedProduct) {
+        expandedProductIds.value[focusedProduct._id] = true
+        keyword.value = focusedProduct.name
+      }
+    }
   } catch (error) {
     uni.showToast({
       title: error instanceof Error ? error.message : '加载失败',

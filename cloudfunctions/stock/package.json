@@ -2,8 +2,10 @@
   "name": "stock",
   "version": "1.0.0",
   "description": "口袋库管大师登录、租户及库存云函数",
+  "type": "commonjs",
   "main": "index.js",
   "dependencies": {
+    "sax": "1.2.4",
     "wx-server-sdk": "~2.6.3"
   }
 }

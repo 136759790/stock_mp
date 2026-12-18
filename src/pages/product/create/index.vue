@@ -1,5 +1,11 @@
 <template>
   <view class="page">
+    <view v-if="productLoading" class="load-mask">
+      <view class="load-panel">
+        <van-loading size="24px" vertical>正在加载商品...</van-loading>
+      </view>
+    </view>
+
     <!-- 顶部：商品图片 Cell -->
     <view class="panel-card top-image-card">
       <view class="top-image-row">
@@ -82,7 +88,8 @@
       <view v-for="(sku, index) in skuDrafts" :key="sku.localId" class="panel-card sku-draft-card">
         <view class="sku-draft-head">
           <text class="sku-draft-index">规格 {{ index + 1 }}</text>
-          <view class="sku-remove-btn" hover-class="sku-remove-btn--hover" @click="removeSkuDraft(index)">
+          <view v-if="!sku.skuId" class="sku-remove-btn" hover-class="sku-remove-btn--hover"
+            @click="removeSkuDraft(index)">
             <text>移除</text>
           </view>
         </view>
@@ -150,7 +157,7 @@
     <view v-if="pageError" class="error-banner">
       <text class="error-dot">!</text>
       <text class="error-text">{{ pageError }}</text>
-      <view class="retry-btn" hover-class="retry-btn--hover" @click="loadGroups">
+      <view class="retry-btn" hover-class="retry-btn--hover" @click="loadPage">
         <text>重试</text>
       </view>
     </view>
@@ -158,7 +165,7 @@
     <!-- 底部保存栏 -->
     <view class="submit-bar">
       <view class="save-button" :class="{ 'is-disabled': saving }" hover-class="save-button--hover" @click="submit">
-        <text>{{ saving ? '保存中...' : '保存商品' }}</text>
+        <text>{{ saving ? '保存中...' : isEdit ? '保存修改' : '保存商品' }}</text>
       </view>
     </view>
 
@@ -231,14 +238,14 @@
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import { computed, reactive, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
-import { createInventoryItem } from '@/services/inventory'
+import { createInventoryItem, getInventoryItem, updateInventoryItem } from '@/services/inventory'
 import { cloudService } from '@/services/CloudService'
 import {
   listStockProductGroups,
   updateStockInventoryItemImage,
   type StockProductGroup,
 } from '@/services/stock'
-import type { InventoryItemInput } from '@/types/inventory'
+import type { InventoryItemInput, InventoryItemUpdateInput } from '@/types/inventory'
 
 interface ProductForm extends Omit<
   InventoryItemInput,
@@ -325,12 +332,17 @@ const customParentUnitInput = ref('')
 
 interface SkuDraft {
   localId: number
+  skuId?: string
   name: string
   barcode: string
   code: string
 }
 let nextSkuLocalId = 1
 const skuDrafts = ref<SkuDraft[]>([])
+const productId = ref('')
+const productLoading = ref(false)
+const imageChanged = ref(false)
+const isEdit = computed(() => !!productId.value)
 
 const selectedPrimaryCategoryName = computed(
   () =>
@@ -359,13 +371,18 @@ const categoryDisplayText = computed(() => {
   return '请选择商品分类（选填）'
 })
 
-onLoad(() => {
+onLoad((options) => {
   if (!authStore.isAuthenticated || !authStore.currentTenant) {
     uni.switchTab({ url: '/pages/home/index' })
     return
   }
+  productId.value =
+    typeof options?.id === 'string' ? decodeURIComponent(options.id) : ''
+  if (productId.value) {
+    uni.setNavigationBarTitle({ title: '商品编辑' })
+  }
   uni.$on(CATEGORY_SELECT_EVENT, handleCategorySelected)
-  void loadGroups()
+  void loadPage()
 })
 
 onUnload(() => {
@@ -385,6 +402,73 @@ async function loadGroups() {
     groups.value = result.groups
   } catch (error) {
     pageError.value = getErrorMessage(error)
+  }
+}
+
+async function loadPage() {
+  pageError.value = ''
+  await loadGroups()
+  if (productId.value) {
+    await loadProduct()
+  }
+}
+
+async function loadProduct() {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId || !productId.value) return
+
+  productLoading.value = true
+  pageError.value = ''
+  try {
+    const item = await getInventoryItem(tenantId, productId.value)
+    form.name = item.name || ''
+    form.barcode = item.barcode || ''
+    form.code = item.code || ''
+    form.groupId = item.groupId || ''
+    form.specification = item.specification || ''
+    form.location = item.location || ''
+    form.notes = item.notes || ''
+    form.requiresExpiry = item.requiresExpiry === true
+    form.price = item.price === undefined ? '' : String(item.price)
+    form.unit = item.unit || '件'
+    form.lowStockThreshold = String(item.lowStockThreshold ?? 1)
+    form.highStockThreshold =
+      item.highStockThreshold === undefined ? '' : String(item.highStockThreshold)
+    form.purchasePrice =
+      item.purchasePrice === undefined ? '' : String(item.purchasePrice)
+    form.salePrice = item.salePrice === undefined ? '' : String(item.salePrice)
+    form.parentUnit = item.parentUnit || ''
+    form.unitConversionRate =
+      item.unitConversionRate === undefined ? '' : String(item.unitConversionRate)
+
+    const selectedGroup = groups.value.find((group) => group.groupId === item.groupId)
+    const parentGroup = selectedGroup?.parentId
+      ? groups.value.find((group) => group.groupId === selectedGroup.parentId)
+      : undefined
+    selectedPrimaryCategoryId.value = parentGroup
+      ? parentGroup.groupId
+      : selectedGroup?.groupId || ''
+    selectedPrimaryCategoryLabel.value = parentGroup?.name || selectedGroup?.name || ''
+    selectedGroupId.value = parentGroup ? selectedGroup?.groupId || '' : ''
+    selectedGroupLabel.value = parentGroup ? selectedGroup?.name || '' : ''
+
+    skuDrafts.value = (item.skus || []).map((sku) => ({
+      localId: nextSkuLocalId++,
+      skuId: sku.skuId,
+      name: sku.name || '',
+      barcode: sku.barcode || '',
+      code: sku.code || '',
+    }))
+    if (item.imageFileId) {
+      productImageTempUrl.value = await cloudService.getTempFileURL(item.imageFileId)
+    } else {
+      productImageTempUrl.value = ''
+    }
+    imageChanged.value = false
+  } catch (error) {
+    pageError.value = getErrorMessage(error)
+  } finally {
+    productLoading.value = false
   }
 }
 
@@ -547,6 +631,7 @@ function chooseProductImage() {
     sourceType: ['album', 'camera'],
     success(result) {
       productImageTempUrl.value = result.tempFilePaths[0] || ''
+      imageChanged.value = true
     },
     fail(result) {
       if (!result.errMsg?.includes('cancel')) {
@@ -566,10 +651,11 @@ function previewProductImage() {
 
 function removeProductImage() {
   productImageTempUrl.value = ''
+  imageChanged.value = true
 }
 
 async function submit() {
-  if (saving.value) return
+  if (saving.value || productLoading.value) return
   const name = form.name.trim()
   if (!name || name.length > 40) {
     formError.value = '请输入 1 至 40 个字符的商品名称'
@@ -644,7 +730,12 @@ async function submit() {
     return
   }
 
-  const normalizedSkus: { name: string; barcode?: string; code?: string }[] = []
+  const normalizedSkus: {
+    skuId?: string
+    name: string
+    barcode?: string
+    code?: string
+  }[] = []
   if (skuDrafts.value.length > 0) {
     const seenNames = new Set<string>()
     for (let i = 0; i < skuDrafts.value.length; i += 1) {
@@ -661,6 +752,7 @@ async function submit() {
       }
       seenNames.add(key)
       normalizedSkus.push({
+        ...(draft.skuId ? { skuId: draft.skuId } : {}),
         name: skuName,
         ...(draft.barcode.trim() ? { barcode: draft.barcode.trim() } : {}),
         ...(draft.code.trim() ? { code: draft.code.trim() } : {}),
@@ -683,7 +775,7 @@ async function submit() {
       unitConversionRate: _unitConversionRateInput,
       ...itemFields
     } = form
-    const createdItem = await createInventoryItem(tenantId, {
+    const itemInput: InventoryItemUpdateInput = {
       ...itemFields,
       name,
       barcode: form.barcode.trim(),
@@ -694,16 +786,36 @@ async function submit() {
       notes: form.notes.trim(),
       requiresExpiry: form.requiresExpiry,
       lowStockThreshold,
-      ...(highStockThreshold !== undefined ? { highStockThreshold } : {}),
+      highStockThreshold: highStockThreshold ?? '',
       ...(purchasePrice !== undefined ? { purchasePrice } : {}),
       ...(salePrice !== undefined ? { salePrice } : {}),
       parentUnit: form.parentUnit.trim(),
       ...(unitConversionRate !== undefined ? { unitConversionRate } : {}),
       unit,
       ...(normalizedSkus.length > 0 ? { skus: normalizedSkus } : {}),
-    })
+    }
+    let savedItem
+    if (isEdit.value) {
+      savedItem = await updateInventoryItem(tenantId, productId.value, itemInput)
+    } else {
+      const {
+        highStockThreshold: _highStockThresholdInput,
+        skus: _skuInputs,
+        ...createFields
+      } = itemInput
+      const createInput: InventoryItemInput = {
+        ...createFields,
+        ...(highStockThreshold !== undefined ? { highStockThreshold } : {}),
+        ...(normalizedSkus.length
+          ? {
+              skus: normalizedSkus.map(({ skuId: _skuId, ...sku }) => sku),
+            }
+          : {}),
+      }
+      savedItem = await createInventoryItem(tenantId, createInput)
+    }
 
-    if (productImageTempUrl.value) {
+    if (imageChanged.value && productImageTempUrl.value) {
       const compressed = await new Promise<{ tempFilePath: string }>((resolve, reject) => {
         uni.compressImage({
           src: productImageTempUrl.value,
@@ -714,12 +826,14 @@ async function submit() {
         })
       })
       const imageFileId = await cloudService.uploadFile(
-        `st/product/${tenantId}/${createdItem._id}.png`,
+        `st/product/${tenantId}/${savedItem._id}.png`,
         compressed.tempFilePath,
       )
-      await updateStockInventoryItemImage(tenantId, createdItem._id, imageFileId)
+      await updateStockInventoryItemImage(tenantId, savedItem._id, imageFileId)
+    } else if (isEdit.value && imageChanged.value) {
+      await updateStockInventoryItemImage(tenantId, savedItem._id, '')
     }
-    uni.showToast({ title: '商品已保存', icon: 'success' })
+    uni.showToast({ title: isEdit.value ? '商品已更新' : '商品已保存', icon: 'success' })
     uni.navigateBack()
   } catch (error) {
     formError.value = getErrorMessage(error)
@@ -739,6 +853,24 @@ function getErrorMessage(error: unknown): string {
   padding: 20rpx 28rpx calc(170rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
   background: #f5f6f8;
+}
+
+.load-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(245, 246, 248, 0.88);
+}
+
+.load-panel {
+  min-width: 220rpx;
+  padding: 32rpx;
+  border-radius: 16rpx;
+  background: #ffffff;
+  text-align: center;
 }
 
 /* 顶部图片 Cell 卡片 */

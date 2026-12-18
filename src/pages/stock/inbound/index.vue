@@ -35,7 +35,7 @@
           <van-icon name="scan" size="18px" color="#1f2937" />
           <text>扫码添加</text>
         </view>
-        <view class="detail-action" hover-class="detail-action--hover" @click="openProductSelect">
+        <view class="detail-action" hover-class="detail-action--hover" @click="openProductSelect()">
           <text class="action-plus">＋</text>
           <text>手动添加</text>
         </view>
@@ -198,6 +198,7 @@ import { createInboundRecord, getStockCheckStatus, type InboundRecordItem } from
 import { listStockContacts, listStockOptions } from '@/services/stock'
 import { listInventory } from '@/services/inventory'
 import { cloudService } from '@/services/CloudService'
+import type { InventoryItem, ProductSku } from '@/types/inventory'
 
 const OPTION_EVENT = 'stock:option-selected'
 const PRODUCTS_EVENT = 'stock:products-selected'
@@ -232,10 +233,12 @@ const calculatedExpiryDate = computed(() =>
   ),
 )
 
-onLoad(() => {
+onLoad((options) => {
   uni.$on(OPTION_EVENT, handleOptionSelected)
   uni.$on(PRODUCTS_EVENT, handleProductsSelected)
   void loadDefaultOptions()
+  const productId = typeof options?.productId === 'string' ? options.productId : ''
+  if (productId) void addProductFromDetail(productId)
 })
 
 onUnload(() => {
@@ -290,14 +293,54 @@ function handleOptionSelected(payload: {
   }
 }
 
-function openProductSelect() {
+function openProductSelect(focusProductId = '') {
   uni.navigateTo({
-    url: `/pages/stock/inbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}`,
+    url: `/pages/stock/inbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}${focusProductId ? `&focusProductId=${encodeURIComponent(focusProductId)}` : ''}`,
   })
 }
 
 function handleProductsSelected(items: InboundRecordItem[]) {
   goods.value = items.map((item) => ({ ...item }))
+}
+
+async function addProductFromDetail(productId: string) {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  try {
+    const items = await listInventory(tenantId)
+    const product = items.find((item) => item._id === productId)
+    if (!product) throw new Error('未找到该商品')
+    if (product.skus && product.skus.length > 1) {
+      openProductSelect(product._id)
+      return
+    }
+    addInboundProduct(product, product.skus?.[0])
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '带入商品失败',
+      icon: 'none',
+    })
+  }
+}
+
+function addInboundProduct(product: InventoryItem, sku?: ProductSku) {
+  const skuId = sku?.skuId || ''
+  const existing = goods.value.find(
+    (item) => item.productId === product._id && (item.skuId || '') === skuId,
+  )
+  if (existing) {
+    existing.quantity += 1
+    return
+  }
+  goods.value.push({
+    productId: product._id,
+    ...(skuId ? { skuId, skuName: sku?.name } : {}),
+    name: product.name,
+    code: sku?.code || product.code,
+    unit: product.unit,
+    quantity: 1,
+    requiresExpiry: product.requiresExpiry === true,
+  })
 }
 
 function increaseGoods(index: number) {
@@ -348,23 +391,7 @@ async function scanAdd() {
           openProductSelect()
           return
         }
-        const skuId = matchedSku?.skuId
-        const existing = goods.value.find(
-          (item) => item.productId === matchedProduct._id && (item.skuId || '') === (skuId || ''),
-        )
-        if (existing) {
-          existing.quantity += 1
-        } else {
-          goods.value.push({
-            productId: matchedProduct._id,
-            ...(skuId ? { skuId, skuName: matchedSku?.name } : {}),
-            name: matchedProduct.name,
-            code: matchedSku?.code || matchedProduct.code,
-            unit: matchedProduct.unit,
-            quantity: 1,
-            requiresExpiry: matchedProduct.requiresExpiry === true,
-          })
-        }
+        addInboundProduct(matchedProduct, matchedSku)
       } catch (error) {
         uni.showToast({ title: error instanceof Error ? error.message : '扫码添加失败', icon: 'none' })
       }
@@ -543,9 +570,12 @@ async function save() {
 
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
-  const checkStatus = await getStockCheckStatus(tenantId)
+  const checkStatus = await getStockCheckStatus(tenantId, {
+    warehouse: warehouseName.value,
+    productIds: goods.value.map((item) => item.productId),
+  })
   if (checkStatus.check) {
-    uni.showToast({ title: '盘点进行中，盘点完成前不能入库', icon: 'none' })
+    uni.showToast({ title: `商品正在${checkStatus.check.warehouse}盘点，暂不能入库`, icon: 'none' })
     return
   }
 

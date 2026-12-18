@@ -1,5 +1,11 @@
 import { cloudService } from '@/services/CloudService'
-import type { InventoryItem, InventoryItemInput, ProductSku, ProductSkuInput } from '@/types/inventory'
+import type {
+  InventoryItem,
+  InventoryItemInput,
+  InventoryItemUpdateInput,
+  ProductSku,
+  ProductSkuInput,
+} from '@/types/inventory'
 
 export interface StockUser {
   userId: string
@@ -95,13 +101,31 @@ export interface StockCheckItemSnapshot {
 
 export interface StockCheck {
   checkId: string
+  documentCode?: string
+  miniCodeFileId?: string
   mode: 'all' | 'partial'
   status: 'active' | 'completed' | 'cancelled'
+  source?: 'product-correction'
   warehouse: string
   selectedProductIds: string[]
   items: StockCheckItemSnapshot[]
   counts?: StockCheckCount[]
   legacyCounts?: StockCheckCount[]
+  notes?: string
+  evidenceFileIds?: string[]
+  createdByName?: string
+  createdAt: number
+  completedAt?: number
+}
+
+export interface StockCheckListItem {
+  checkId: string
+  mode: 'all' | 'partial'
+  status: 'active' | 'completed' | 'cancelled'
+  warehouse: string
+  itemCount: number
+  notes?: string
+  createdByName?: string
   createdAt: number
   completedAt?: number
 }
@@ -119,6 +143,8 @@ export interface StockCheckCount {
   batchNo?: string
   warehouse?: string
   expiryDate?: string
+  notes?: string
+  evidenceFileIds?: string[]
 }
 
 export interface StockCheckBatchCount {
@@ -280,6 +306,21 @@ export function createStockInventoryItem(
   return callStock('createInventoryItem', { ...item }, tenantId)
 }
 
+export function getStockInventoryItem(
+  tenantId: string,
+  productId: string,
+): Promise<{ item: InventoryItem }> {
+  return callStock('getInventoryItem', { productId }, tenantId)
+}
+
+export function updateStockInventoryItem(
+  tenantId: string,
+  productId: string,
+  item: InventoryItemUpdateInput,
+): Promise<{ item: InventoryItem }> {
+  return callStock('updateInventoryItem', { productId, ...item }, tenantId)
+}
+
 export function addStockProductSku(
   tenantId: string,
   productId: string,
@@ -339,14 +380,24 @@ export function adjustStockInventoryItem(
 
 export function getStockCheckStatus(
   tenantId: string,
-): Promise<{ check: StockCheck | null }> {
-  return callStock('getStockCheckStatus', {}, tenantId)
+  filters: { warehouse?: string; productIds?: string[]; checkId?: string } = {},
+): Promise<{ check: StockCheck | null; checks: StockCheck[] }> {
+  return callStock('getStockCheckStatus', filters, tenantId)
 }
 
 export function listStockChecks(
   tenantId: string,
-): Promise<{ checks: StockCheck[] }> {
-  return callStock('listStockChecks', {}, tenantId)
+  page = 1,
+  keyword = '',
+): Promise<{ checks: StockCheckListItem[]; total: number; page: number; pageSize: number }> {
+  return callStock('listStockChecks', { page, keyword }, tenantId)
+}
+
+export function getStockCheck(
+  tenantId: string,
+  checkId: string,
+): Promise<{ check: StockCheck | null }> {
+  return callStock('getStockCheck', { checkId }, tenantId)
 }
 
 export function startStockCheck(
@@ -354,16 +405,22 @@ export function startStockCheck(
   warehouse: string,
   mode: 'all' | 'partial',
   productIds: string[] = [],
+  source?: 'product-correction',
 ): Promise<{ check: StockCheck }> {
-  return callStock('startStockCheck', { warehouse, mode, productIds }, tenantId)
+  return callStock(
+    'startStockCheck',
+    { warehouse, mode, productIds, ...(source ? { source } : {}) },
+    tenantId,
+  )
 }
 
 export function saveStockCheckDraft(
   tenantId: string,
   checkId: string,
   counts: StockCheckCount[],
+  details?: { notes: string; evidenceFileIds: string[] },
 ): Promise<{ counts: StockCheckCount[]; savedAt: number }> {
-  return callStock('saveStockCheckDraft', { checkId, counts }, tenantId)
+  return callStock('saveStockCheckDraft', { checkId, counts, ...details }, tenantId)
 }
 
 export function completeStockCheck(
@@ -416,6 +473,7 @@ export interface StockBatchAllocation {
   batchId: string
   batchNo: string
   quantity: number
+  destinationBatchId?: string
 }
 
 export type OutboundStrategy = 'fifo' | 'expiry' | 'manual'
@@ -462,8 +520,24 @@ export function createOutboundRecord(
   return callStock('createOutboundRecord', record, tenantId)
 }
 
+export function createStockTransferRecord(
+  tenantId: string,
+  record: {
+    date: string
+    sourceWarehouse: string
+    destinationWarehouse: string
+    items: OutboundRecordItem[]
+    imageFileIds: string[]
+    notes: string
+  },
+): Promise<{ record: Record<string, unknown> }> {
+  return callStock('createTransferRecord', record, tenantId)
+}
+
 interface StockRecordBase {
   recordId: string
+  documentCode?: string
+  miniCodeFileId?: string
   date: string
   title: string
   supplier: string
@@ -486,12 +560,58 @@ export type StockRecord =
     type: 'outbound'
     items: OutboundRecordItem[]
   })
+  | (StockRecordBase & {
+    type: 'transfer'
+    sourceWarehouse: string
+    destinationWarehouse: string
+    items: OutboundRecordItem[]
+  })
+
+export interface TransferRecord extends StockRecordBase {
+  type: 'transfer'
+  sourceWarehouse: string
+  destinationWarehouse: string
+  items: OutboundRecordItem[]
+}
+
+export interface ProductStockMovement {
+  movementId: string
+  recordId: string
+  productId: string
+  productName: string
+  skuId: string
+  skuName: string
+  type: 'inbound' | 'outbound' | 'stock-check' | 'manual-adjustment' | 'transfer-in' | 'transfer-out'
+  title: string
+  warehouse: string
+  date: string
+  createdAt: number
+  quantity: number
+  beforeQuantity?: number
+  afterQuantity?: number
+  unit: string
+  recorder: string
+  batchId?: string
+  batchNo?: string
+  batchDetails?: string[]
+  notes?: string
+}
+
+export interface ProductStockMovementSku {
+  skuId: string
+  name: string
+}
 
 export type StockScanTarget =
   | { kind: 'record'; recordId: string }
+  | { kind: 'stock-check'; checkId: string }
   | { kind: 'product'; productId: string }
   | { kind: 'ambiguous' }
   | { kind: 'notFound' }
+
+export type PublicStockDocument =
+  | { kind: 'record'; record: StockRecord }
+  | { kind: 'stock-check'; check: StockCheck }
 
 export function resolveStockScan(
   tenantId: string,
@@ -500,10 +620,69 @@ export function resolveStockScan(
   return callStock('resolveStockScan', { code }, tenantId)
 }
 
+export function getPublicStockDocument(
+  code: string,
+): Promise<PublicStockDocument> {
+  return callStock('getPublicStockDocument', { code })
+}
+
 export function listStockRecords(
   tenantId: string,
 ): Promise<{ records: StockRecord[] }> {
   return callStock('listStockRecords', {}, tenantId)
+}
+
+export function getStockRecord(
+  tenantId: string,
+  recordId: string,
+): Promise<{ record: StockRecord }> {
+  return callStock('getStockRecord', { recordId }, tenantId)
+}
+
+export function getStockDocumentMiniCode(
+  tenantId: string,
+  kind: 'stock-record' | 'stock-check',
+  documentId: string,
+): Promise<{ documentCode: string; fileId: string }> {
+  return callStock('getStockMiniCode', { kind, documentId }, tenantId)
+}
+
+export function listStockTransferRecords(
+  tenantId: string,
+  page = 1,
+  warehouse?: string,
+): Promise<{
+  records: TransferRecord[]
+  total: number
+  page: number
+  pageSize: number
+}> {
+  return callStock(
+    'listTransferRecords',
+    { page, ...(warehouse ? { warehouse } : {}) },
+    tenantId,
+  )
+}
+
+export function listProductStockMovements(
+  tenantId: string,
+  productId: string,
+  page = 1,
+  batchId = '',
+  skuId?: string,
+  warehouse?: string,
+): Promise<{ movements: ProductStockMovement[]; skus: ProductStockMovementSku[]; total: number; page: number; pageSize: number }> {
+  return callStock(
+    'listProductStockMovements',
+    {
+      productId,
+      page,
+      ...(batchId ? { batchId } : {}),
+      ...(skuId !== undefined ? { skuId } : {}),
+      ...(warehouse ? { warehouse } : {}),
+    },
+    tenantId,
+  )
 }
 
 export function createStockRecordShare(

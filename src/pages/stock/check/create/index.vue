@@ -10,11 +10,44 @@
           <view class="lock-icon">!</view>
           <view class="lock-copy">
             <text class="lock-title">正在盘点：{{ activeCheck.warehouse }}</text>
-            <text class="lock-desc">完成时按差异更新批次；其他库存操作暂不可用</text>
+            <text class="lock-desc">仅锁定本次盘点涉及的商品库存</text>
           </view>
+        </view>
+        <view class="switch-check-action" @click="switchToCheckList">
+          返回进行中盘点列表，或开始其他范围
         </view>
         <view v-if="activeCheck.legacyCounts?.length" class="legacy-draft-banner">
           旧版暂存的是商品总数，无法准确拆到批次。请按下方仓库和批次重新录入实盘数量。
+        </view>
+
+        <view class="evidence-card">
+          <view class="evidence-heading">
+            <text class="section-title">本次盘点备注与照片</text>
+            <text class="section-hint">{{ evidenceUrls.length }}/9 张</text>
+          </view>
+          <textarea
+            class="notes-input"
+            :value="checkNotes"
+            maxlength="500"
+            placeholder="填写本次盘点说明（选填）"
+            @input="handleCheckNotesInput"
+          />
+          <view class="image-grid">
+            <view v-for="(url, index) in evidenceUrls" :key="`${index}-${url}`" class="evidence-item">
+              <image
+                v-if="url"
+                class="evidence-image"
+                :src="url"
+                mode="aspectFill"
+                @click="previewEvidence(index)"
+              />
+              <view class="evidence-remove" @click="removeEvidence(index)">×</view>
+            </view>
+            <view v-if="evidenceUrls.length < 9" class="evidence-add" @click="chooseEvidence">
+              <text class="add-photo-plus">＋</text>
+              <text class="add-photo-text">添加照片</text>
+            </view>
+          </view>
         </view>
 
         <view class="section-header">
@@ -77,9 +110,26 @@
       </template>
 
       <template v-else>
+        <view v-if="activeChecks.length" class="active-checks-card">
+          <view class="section-header">
+            <text class="section-title">进行中的盘点</text>
+            <text class="section-hint">可继续任一不冲突的盘点</text>
+          </view>
+          <view
+            v-for="check in activeChecks"
+            :key="check.checkId"
+            class="active-check-row"
+          >
+            <view class="active-check-copy">
+              <text class="active-check-title">{{ check.warehouse }} · {{ check.mode === 'all' ? '全部盘点' : '部分盘点' }}</text>
+              <text class="active-check-subtitle">{{ check.items.length }} 种商品 · {{ activeCheckProductNames(check) }}</text>
+            </view>
+            <view class="active-check-button" @click="resumeCheck(check)">继续</view>
+          </view>
+        </view>
         <view class="section-header">
           <text class="section-title">选择盘点仓库</text>
-          <text class="section-hint">先选仓库，再设置盘点范围</text>
+          <text class="section-hint">选择不与进行中盘点重叠的范围</text>
         </view>
         <view class="mode-card warehouse-select-card">
           <picker
@@ -111,7 +161,7 @@
               </view>
               <view class="mode-radio">{{ mode === 'all' ? '✓' : '' }}</view>
             </view>
-            <view class="mode-option" :class="{ 'is-active': mode === 'partial' }" @click="mode = 'partial'">
+            <view class="mode-option" :class="{ 'is-active': mode === 'partial' }" @click="selectPartialMode">
               <view class="mode-icon mode-icon--partial">选</view>
               <view class="mode-copy">
                 <text class="mode-name">部分盘点</text>
@@ -122,31 +172,19 @@
           </view>
         </view>
 
-        <view class="section-header">
-          <text class="section-title">选择商品</text>
-          <text class="section-hint">
-            {{ mode === 'partial' ? `已选 ${selectedIds.length} 种` : '全盘时商品勾选不影响盘点范围' }}
-          </text>
+        <view v-if="mode === 'partial'" class="section-header">
+          <text class="section-title">盘点商品</text>
+          <text class="section-hint">已选 {{ selectedIds.length }} 种</text>
         </view>
-
-        <view class="item-list">
-          <view
-            v-for="item in inventory"
-            :key="item._id"
-            class="select-row"
-            :class="{ 'is-selected': selectedIds.includes(item._id) }"
-            @click="toggleSelected(item._id)"
-          >
-            <view class="select-check">{{ selectedIds.includes(item._id) ? '✓' : '' }}</view>
-            <view class="select-main">
-              <text class="item-name">{{ item.name }}</text>
-              <text class="item-code">{{ item.code ? `编号：${item.code}` : '编号未设置' }}</text>
-            </view>
-            <view class="item-stock">
-              <text class="stock-value">{{ item.quantity }}</text>
-              <text class="stock-unit">{{ item.unit || '件' }}</text>
-            </view>
+        <view v-if="mode === 'partial'" class="selection-entry" hover-class="selection-entry--hover"
+          @click="openProductSelection">
+          <view class="selection-entry-copy">
+            <text class="selection-entry-title">
+              {{ selectedIds.length ? `已选择 ${selectedIds.length} 种商品` : '请选择要盘点的商品' }}
+            </text>
+            <text v-if="selectedItemNames" class="selection-entry-subtitle">{{ selectedItemNames }}</text>
           </view>
+          <text class="selection-entry-action">{{ selectedIds.length ? '修改' : '选择商品' }}　›</text>
         </view>
 
         <view class="footer-bar is-single">
@@ -155,7 +193,7 @@
             <text class="footer-summary-sub">{{ selectedWarehouse }} · 差额默认调整到最新批次</text>
           </view>
           <view class="complete-button" :class="{ 'is-disabled': starting }" @click="startCheck">
-            {{ starting ? '开始中...' : '开始盘点并锁定仓库库存' }}
+            {{ starting ? '开始中...' : '开始盘点并锁定所选范围' }}
           </view>
         </view>
         </template>
@@ -165,7 +203,7 @@
 </template>
 
 <script setup lang="ts">
-import { onShow } from '@dcloudio/uni-app'
+import { onLoad, onShow, onUnload } from '@dcloudio/uni-app'
 import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { listInventory } from '@/services/inventory'
@@ -183,9 +221,12 @@ import {
   type StockCheckCount,
   type StockOption,
 } from '@/services/stock'
+import { cloudService } from '@/services/CloudService'
 import type { InventoryItem } from '@/types/inventory'
 
 const authStore = useAuthStore()
+const CHECK_PRODUCTS_EVENT = 'stock:check-products-selected'
+const CHECK_COUNT_SAVED_EVENT = 'stock:check-count-saved'
 const loading = ref(true)
 const hasLoaded = ref(false)
 const starting = ref(false)
@@ -196,9 +237,19 @@ const inventory = ref<InventoryItem[]>([])
 const warehouses = ref<StockOption[]>([])
 const selectedIds = ref<string[]>([])
 const selectedWarehouse = ref('')
+const activeChecks = ref<StockCheck[]>([])
 const activeCheck = ref<StockCheck | null>(null)
 const actualCounts = ref<StockCheckCount[]>([])
+const checkNotes = ref('')
+const evidenceUrls = ref<string[]>([])
+const evidenceFileIds = ref<string[]>([])
 const warehouseNames = computed(() => warehouses.value.map((warehouse) => warehouse.name))
+const selectedItemNames = computed(() => {
+  const selectedItems = inventory.value.filter((item) => selectedIds.value.includes(item._id))
+  const visibleNames = selectedItems.slice(0, 3).map((item) => item.name)
+  const remainingCount = selectedItems.length - visibleNames.length
+  return `${visibleNames.join('、')}${remainingCount > 0 ? ` 等 ${selectedItems.length} 种` : ''}`
+})
 
 const totalCount = computed(() => {
   return activeCheck.value?.items.reduce(
@@ -214,6 +265,16 @@ const countedCount = computed(() => {
       item.skus.filter((sku) => Boolean(countFor(item.productId, sku.skuId))).length,
     0,
   )
+})
+
+onLoad(() => {
+  uni.$on(CHECK_PRODUCTS_EVENT, handleCheckProductsSelected)
+  uni.$on(CHECK_COUNT_SAVED_EVENT, handleCountSaved)
+})
+
+onUnload(() => {
+  uni.$off(CHECK_PRODUCTS_EVENT, handleCheckProductsSelected)
+  uni.$off(CHECK_COUNT_SAVED_EVENT, handleCountSaved)
 })
 
 onShow(() => {
@@ -233,7 +294,19 @@ async function loadPage() {
       listStockOptions(tenantId, 'warehouse'),
     ])
     warehouses.value = warehouseResult.options
-    activeCheck.value = statusResult.check
+    activeChecks.value = statusResult.checks || (statusResult.check ? [statusResult.check] : [])
+    const previousCheckId = activeCheck.value?.checkId
+    const nextActiveCheck = previousCheckId
+      ? activeChecks.value.find((check) => check.checkId === previousCheckId) || null
+      : null
+    const sameActiveCheck = Boolean(nextActiveCheck)
+    activeCheck.value = nextActiveCheck
+    if (!sameActiveCheck) {
+      checkNotes.value = activeCheck.value?.notes || ''
+      evidenceFileIds.value = [...(activeCheck.value?.evidenceFileIds || [])]
+      if (activeCheck.value) await loadEvidenceUrls(evidenceFileIds.value)
+      else evidenceUrls.value = []
+    }
     if (activeCheck.value) {
       selectedWarehouse.value = activeCheck.value.warehouse
     } else if (!warehouseNames.value.includes(selectedWarehouse.value)) {
@@ -260,6 +333,50 @@ function initializeCounts(check: StockCheck) {
   actualCounts.value = check.counts || []
 }
 
+function activeCheckProductNames(check: StockCheck) {
+  const names = check.items.slice(0, 2).map((item) => item.name)
+  const remaining = check.items.length - names.length
+  return `${names.join('、')}${remaining > 0 ? ` 等 ${check.items.length} 种` : ''}`
+}
+
+async function resumeCheck(check: StockCheck) {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  loading.value = true
+  try {
+    activeCheck.value = check
+    selectedWarehouse.value = check.warehouse
+    inventory.value = await listInventory(tenantId, check.warehouse)
+    checkNotes.value = check.notes || ''
+    evidenceFileIds.value = [...(check.evidenceFileIds || [])]
+    await loadEvidenceUrls(evidenceFileIds.value)
+    initializeCounts(check)
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '加载进行中的盘点失败',
+      icon: 'none',
+    })
+    activeCheck.value = null
+  } finally {
+    loading.value = false
+  }
+}
+
+function switchToCheckList() {
+  activeCheck.value = null
+  actualCounts.value = []
+  checkNotes.value = ''
+  evidenceUrls.value = []
+  evidenceFileIds.value = []
+}
+
+function handleCountSaved(payload: { checkId: string; counts: StockCheckCount[] }) {
+  const check = activeCheck.value
+  if (!check || payload.checkId !== check.checkId) return
+  actualCounts.value = payload.counts
+  activeCheck.value = { ...check, counts: payload.counts }
+}
+
 async function handleStartWarehouseChange(event: { detail?: { value?: number | string } }) {
   const warehouse = warehouseNames.value[Number(event.detail?.value)]
   if (!warehouse || warehouse === selectedWarehouse.value) return
@@ -281,10 +398,34 @@ async function handleStartWarehouseChange(event: { detail?: { value?: number | s
   }
 }
 
-function toggleSelected(productId: string) {
-  selectedIds.value = selectedIds.value.includes(productId)
-    ? selectedIds.value.filter((id) => id !== productId)
-    : [...selectedIds.value, productId]
+function selectPartialMode() {
+  mode.value = 'partial'
+  openProductSelection()
+}
+
+function openProductSelection() {
+  if (!selectedWarehouse.value) {
+    uni.showToast({ title: '请先选择盘点仓库', icon: 'none' })
+    return
+  }
+  uni.navigateTo({
+    url: `/pages/stock/check/product-select/index?warehouse=${encodeURIComponent(selectedWarehouse.value)}&selected=${encodeURIComponent(JSON.stringify(selectedIds.value))}`,
+  })
+}
+
+function handleCheckProductsSelected(productIds: unknown) {
+  if (!Array.isArray(productIds)) {
+    uni.showToast({ title: '商品选择结果无效，请重试', icon: 'none' })
+    return
+  }
+  const validIds = productIds.filter(
+    (productId): productId is string => typeof productId === 'string',
+  )
+  if (validIds.length !== productIds.length) {
+    uni.showToast({ title: '商品选择结果无效，请重试', icon: 'none' })
+    return
+  }
+  selectedIds.value = [...new Set(validIds)]
 }
 
 function countFor(productId: string, skuId: string) {
@@ -423,19 +564,17 @@ async function openSkuCountPage(item: StockCheckItemSnapshot, sku: StockCheckSku
   const tenantId = authStore.currentTenant?.tenantId
   const check = activeCheck.value
   if (!tenantId || !check || savingDraft.value) return
+  if (loading.value) {
+    uni.showToast({ title: '盘点数据正在同步，请稍后再试', icon: 'none' })
+    return
+  }
 
   savingDraft.value = true
   uni.showLoading({ title: '正在准备实盘', mask: true })
   try {
-    const result = await saveStockCheckDraft(
-      tenantId,
-      check.checkId,
-      actualCounts.value,
-    )
-    activeCheck.value = { ...check, counts: result.counts }
-    actualCounts.value = result.counts
+    await persistDraft()
     uni.navigateTo({
-      url: `/pages/stock/check/count/index?productId=${encodeURIComponent(item.productId)}&skuId=${encodeURIComponent(sku.skuId)}`,
+      url: `/pages/stock/check/count/index?checkId=${encodeURIComponent(check.checkId)}&productId=${encodeURIComponent(item.productId)}&skuId=${encodeURIComponent(sku.skuId)}`,
     })
   } catch (error) {
     uni.showToast({
@@ -464,6 +603,13 @@ async function startCheck() {
       mode.value === 'partial' ? selectedIds.value : [],
     )
     activeCheck.value = result.check
+    activeChecks.value = [
+      ...activeChecks.value.filter((check) => check.checkId !== result.check.checkId),
+      result.check,
+    ]
+    checkNotes.value = result.check.notes || ''
+    evidenceUrls.value = []
+    evidenceFileIds.value = []
     initializeCounts(result.check)
   } catch (error) {
     uni.showToast({
@@ -481,12 +627,7 @@ async function saveDraft() {
 
   savingDraft.value = true
   try {
-    const result = await saveStockCheckDraft(
-      tenantId,
-      activeCheck.value.checkId,
-      actualCounts.value,
-    )
-    activeCheck.value = { ...activeCheck.value, counts: result.counts }
+    await persistDraft()
     uni.showToast({ title: '盘点数据已暂存', icon: 'success' })
   } catch (error) {
     uni.showToast({
@@ -496,6 +637,97 @@ async function saveDraft() {
   } finally {
     savingDraft.value = false
   }
+}
+
+async function persistDraft() {
+  const tenantId = authStore.currentTenant?.tenantId
+  const check = activeCheck.value
+  if (!tenantId || !check) throw new Error('没有进行中的盘点')
+  const photoFileIds = await uploadEvidence(tenantId, check.checkId)
+  const result = await saveStockCheckDraft(
+    tenantId,
+    check.checkId,
+    actualCounts.value,
+    { notes: checkNotes.value, evidenceFileIds: photoFileIds },
+  )
+  activeCheck.value = {
+    ...check,
+    counts: result.counts,
+    notes: checkNotes.value,
+    evidenceFileIds: photoFileIds,
+  }
+  actualCounts.value = result.counts
+}
+
+function handleCheckNotesInput(event: Event & { detail?: { value?: string } }) {
+  checkNotes.value = event.detail?.value ?? (event.target as HTMLTextAreaElement | null)?.value ?? ''
+}
+
+function chooseEvidence() {
+  uni.chooseImage({
+    count: 9 - evidenceUrls.value.length,
+    sizeType: ['compressed'],
+    sourceType: ['album', 'camera'],
+    success: (result) => {
+      const filePaths = Array.isArray(result.tempFilePaths)
+        ? result.tempFilePaths
+        : [result.tempFilePaths]
+      evidenceUrls.value.push(...filePaths)
+      evidenceFileIds.value.push(...filePaths.map(() => ''))
+    },
+    fail: (error) => {
+      if (!error.errMsg?.toLowerCase().includes('cancel')) {
+        uni.showToast({ title: '选择照片失败，请重试', icon: 'none' })
+      }
+    },
+  })
+}
+
+function previewEvidence(index: number) {
+  const urls = evidenceUrls.value.filter(Boolean)
+  const current = evidenceUrls.value[index]
+  if (current) uni.previewImage({ urls, current })
+}
+
+function removeEvidence(index: number) {
+  evidenceUrls.value.splice(index, 1)
+  evidenceFileIds.value.splice(index, 1)
+}
+
+async function loadEvidenceUrls(fileIds: string[]) {
+  const results = await Promise.allSettled(
+    fileIds.map((fileId) => cloudService.getTempFileURL(fileId)),
+  )
+  evidenceUrls.value = results.map((result) =>
+    result.status === 'fulfilled' ? result.value : '',
+  )
+  const failures = results.filter((result) => result.status === 'rejected')
+  failures.forEach((result) => {
+    if (result.status === 'rejected') console.error('加载盘点照片失败', result.reason)
+  })
+  if (failures.length) {
+    uni.showToast({ title: '部分盘点照片加载失败', icon: 'none' })
+  }
+}
+
+async function uploadEvidence(tenantId: string, checkId: string) {
+  const fileIds: string[] = []
+  for (let index = 0; index < evidenceUrls.value.length; index += 1) {
+    const existingFileId = evidenceFileIds.value[index]
+    const fileUrl = evidenceUrls.value[index]
+    if (existingFileId) {
+      fileIds.push(existingFileId)
+    } else if (fileUrl.startsWith('cloud://')) {
+      fileIds.push(fileUrl)
+    } else {
+      fileIds.push(await cloudService.uploadFile(
+        `st/stock-check/${tenantId}/${checkId}/check_${Date.now()}_${index}.png`,
+        fileUrl,
+      ))
+    }
+  }
+  evidenceFileIds.value = fileIds
+  return fileIds
 }
 
 function completionSummary() {
@@ -551,7 +783,10 @@ async function applyStockCheck() {
   if (!tenantId || !activeCheck.value || completing.value) return
   completing.value = true
   try {
-    await completeStockCheck(tenantId, activeCheck.value.checkId, actualCounts.value)
+    await persistDraft()
+    const check = activeCheck.value
+    if (!check) return
+    await completeStockCheck(tenantId, check.checkId, actualCounts.value)
     uni.showToast({ title: '盘点完成，库存已解锁', icon: 'success' })
     activeCheck.value = null
     actualCounts.value = []
@@ -626,6 +861,62 @@ async function doCancelCheck() {
   font-size: 22rpx;
 }
 
+.active-checks-card {
+  margin-bottom: 20rpx;
+  padding: 18rpx 20rpx;
+}
+
+.active-check-row {
+  min-height: 76rpx;
+  padding: 12rpx 0;
+  border-top: 1rpx solid #f0f1f3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14rpx;
+}
+
+.active-check-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.active-check-title {
+  color: #1f2937;
+  font-size: 23rpx;
+  font-weight: 600;
+}
+
+.active-check-subtitle {
+  overflow: hidden;
+  color: #8b929c;
+  font-size: 20rpx;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.active-check-button {
+  min-width: 88rpx;
+  min-height: 54rpx;
+  border-radius: 12rpx;
+  color: #ffffff;
+  background: #0f766e;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 21rpx;
+  flex-shrink: 0;
+}
+
+.switch-check-action {
+  margin: -8rpx 4rpx 18rpx;
+  color: #0f766e;
+  text-align: right;
+  font-size: 21rpx;
+}
+
 .scan-action {
   min-height: 76rpx;
   margin: 0 0 14rpx;
@@ -662,6 +953,53 @@ async function doCancelCheck() {
   margin-top: 16rpx;
   color: #9ca3af;
   font-size: 22rpx;
+}
+
+.selection-entry {
+  min-height: 100rpx;
+  margin-bottom: 4rpx;
+  padding: 18rpx 22rpx;
+  border: 1rpx solid #ebedf0;
+  border-radius: 14rpx;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  box-sizing: border-box;
+}
+
+.selection-entry--hover {
+  background: #f9fafb;
+}
+
+.selection-entry-copy {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.selection-entry-title {
+  color: #1f2937;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.selection-entry-subtitle {
+  overflow: hidden;
+  color: #8b929c;
+  font-size: 21rpx;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selection-entry-action {
+  color: #1f2937;
+  font-size: 23rpx;
+  font-weight: 600;
+  flex-shrink: 0;
 }
 
 .state-card,
@@ -731,6 +1069,91 @@ async function doCancelCheck() {
   color: #8a5a16;
   font-size: 22rpx;
   line-height: 1.5;
+}
+
+.evidence-card {
+  margin-bottom: 20rpx;
+  padding: 18rpx 22rpx 22rpx;
+  border: 1rpx solid #ebedf0;
+  border-radius: 16rpx;
+  background: #ffffff;
+}
+
+.evidence-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12rpx;
+}
+
+.notes-input {
+  width: 100%;
+  min-height: 120rpx;
+  padding: 16rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 10rpx;
+  box-sizing: border-box;
+  color: #374151;
+  background: #ffffff;
+  font-size: 23rpx;
+}
+
+.image-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 14rpx;
+}
+
+.evidence-item,
+.evidence-image,
+.evidence-add {
+  width: 132rpx;
+  height: 132rpx;
+  border-radius: 10rpx;
+}
+
+.evidence-item {
+  position: relative;
+}
+
+.evidence-image {
+  display: block;
+}
+
+.evidence-remove {
+  position: absolute;
+  top: -8rpx;
+  right: -8rpx;
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 12rpx;
+  background: rgba(31, 41, 55, 0.78);
+  color: #ffffff;
+  text-align: center;
+  line-height: 38rpx;
+  font-size: 28rpx;
+}
+
+.evidence-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1rpx dashed #d1d5db;
+  box-sizing: border-box;
+  color: #6b7280;
+  background: #fafafa;
+}
+
+.add-photo-plus {
+  font-size: 38rpx;
+  line-height: 1;
+}
+
+.add-photo-text {
+  margin-top: 8rpx;
+  font-size: 20rpx;
 }
 
 .mode-card {

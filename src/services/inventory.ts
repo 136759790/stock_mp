@@ -1,8 +1,14 @@
-import type { InventoryItem, InventoryItemInput } from '@/types/inventory'
+import type {
+  InventoryItem,
+  InventoryItemInput,
+  InventoryItemUpdateInput,
+} from '@/types/inventory'
 import {
   adjustStockInventoryItem,
   createStockInventoryItem,
+  getStockInventoryItem,
   listStockInventory,
+  updateStockInventoryItem,
 } from '@/services/stock'
 
 export async function listInventory(
@@ -18,6 +24,23 @@ export async function createInventoryItem(
   item: InventoryItemInput,
 ): Promise<InventoryItem> {
   const result = await createStockInventoryItem(tenantId, item)
+  return result.item
+}
+
+export async function getInventoryItem(
+  tenantId: string,
+  id: string,
+): Promise<InventoryItem> {
+  const result = await getStockInventoryItem(tenantId, id)
+  return result.item
+}
+
+export async function updateInventoryItem(
+  tenantId: string,
+  id: string,
+  item: InventoryItemUpdateInput,
+): Promise<InventoryItem> {
+  const result = await updateStockInventoryItem(tenantId, id, item)
   return result.item
 }
 

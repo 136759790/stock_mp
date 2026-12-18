@@ -5,14 +5,14 @@
     </view>
     <view v-else-if="errorMessage" class="state-card">
       <text class="state-error">{{ errorMessage }}</text>
-      <view class="retry-button" @click="loadRecord">重试</view>
+      <view class="retry-button" @click="retryLoadRecord">重试</view>
     </view>
 
     <template v-else-if="record">
       <view class="summary-card">
         <view class="summary-header">
           <view class="record-kind" :class="record.type">
-            {{ record.type === 'inbound' ? '入库' : '出库' }}
+            {{ record.type === 'inbound' ? '入库' : record.type === 'outbound' ? '出库' : '调拨' }}
           </view>
           <text class="record-status">{{ statusLabel }}</text>
         </view>
@@ -26,13 +26,19 @@
           <text class="info-label">单据日期</text>
           <text class="info-value">{{ record.date || '未设置' }}</text>
         </view>
-        <view class="info-row">
+        <view v-if="record.type !== 'transfer'" class="info-row">
           <text class="info-label">{{ record.type === 'inbound' ? '供应商' : '客户' }}</text>
           <text class="info-value">{{ record.supplier || '未设置' }}</text>
         </view>
-        <view class="info-row">
+        <view v-if="record.type !== 'transfer'" class="info-row">
           <text class="info-label">{{ record.type === 'inbound' ? '存储仓库' : '出货仓库' }}</text>
           <text class="info-value">{{ record.warehouse || '未设置' }}</text>
+        </view>
+        <view v-else class="info-row">
+          <text class="info-label">调拨仓库</text>
+          <text class="info-value">
+            {{ record.sourceWarehouse || record.warehouse || '未设置' }} → {{ record.destinationWarehouse || '未设置' }}
+          </text>
         </view>
         <view class="info-row">
           <text class="info-label">记录人</text>
@@ -75,12 +81,18 @@
               <text class="item-info-value">{{ item.expiryDate }}</text>
             </view>
           </template>
-          <template v-else>
+          <template v-else-if="record.type === 'outbound'">
             <view class="item-info-row">
               <text class="item-info-label">出库策略</text>
               <text class="item-info-value">{{ outboundStrategyLabel(item.outboundStrategy) }}</text>
             </view>
             <view v-for="allocation in item.batchAllocations || []" :key="allocation.batchId" class="item-info-row">
+              <text class="item-info-label">批次 {{ allocation.batchNo || '未编号' }}</text>
+              <text class="item-info-value">{{ allocation.quantity }} 件</text>
+            </view>
+          </template>
+          <template v-else>
+            <view v-for="allocation in item.batchAllocations || []" :key="allocation.destinationBatchId || allocation.batchId" class="item-info-row">
               <text class="item-info-label">批次 {{ allocation.batchNo || '未编号' }}</text>
               <text class="item-info-value">{{ allocation.quantity }} 件</text>
             </view>
@@ -102,9 +114,14 @@
       </view>
     </template>
 
-    <view v-if="record && !loading" class="footer-bar">
-      <view class="footer-button" hover-class="footer-button--hover" @click="exportAndShareExcel">
-      <text>打印</text>
+    <view v-if="record && !loading && !publicView" class="footer-bar">
+      <view
+        class="footer-button"
+        :class="{ 'is-disabled': printing }"
+        hover-class="footer-button--hover"
+        @click="exportAndOpenPdf"
+      >
+        <text>{{ printing ? '生成中...' : '打印 PDF' }}</text>
       </view>
       <button class="footer-button share-button" :disabled="!shareToken" open-type="share">
         <van-icon name="share" size="18px" color="#1f2937" />
@@ -116,7 +133,7 @@
       </view>
     </view>
 
-    <van-action-sheet :show="showMoreSheet" :actions="moreActions" cancel-text="取消"
+    <van-action-sheet v-if="!publicView" :show="showMoreSheet" :actions="moreActions" cancel-text="取消"
       close-on-click-action close-on-click-overlay @select="handleMoreSelect"
       @close="showMoreSheet = false" @cancel="showMoreSheet = false" />
   </view>
@@ -129,13 +146,16 @@ import { useAuthStore } from '@/stores/auth'
 import { cloudService } from '@/services/CloudService'
 import {
   createStockRecordShare,
+  getPublicStockDocument,
+  getStockRecord,
+  getStockDocumentMiniCode,
   getSharedStockRecord,
-  listStockRecords,
   type OutboundStrategy,
   type StockBatchAllocation,
   type StockRecord,
   revokeStockRecordShare,
 } from '@/services/stock'
+import { openStockDocumentPrint } from '@/utils/stock-document-print'
 
 interface DetailItem {
   productId: string
@@ -157,32 +177,18 @@ interface MoreAction {
   key: 'copySummary' | 'createAnother' | 'viewRecords' | 'enableShare' | 'revokeShare'
 }
 
-interface WechatFileSystemManager {
-  writeFileSync(filePath: string, data: string, encoding: 'utf8'): void
-}
-
-interface WechatMiniProgramRuntime {
-  env: { USER_DATA_PATH: string }
-  getFileSystemManager(): WechatFileSystemManager
-  shareFileMessage?: (options: {
-    filePath: string
-    fileName: string
-    success: () => void
-    fail: (error: { errMsg?: string }) => void
-  }) => void
-}
-
-type GlobalWithWechat = typeof globalThis & { wx?: WechatMiniProgramRuntime }
-
 const authStore = useAuthStore()
 const recordId = ref('')
 const shareToken = ref('')
+const publicDocumentCode = ref('')
+const publicView = ref(false)
 const record = ref<StockRecord | null>(null)
 const evidenceUrls = ref<string[]>([])
 const loading = ref(false)
 const errorMessage = ref('')
 const showMoreSheet = ref(false)
-const isSharedView = computed(() => Boolean(shareToken.value))
+const printing = ref(false)
+const isSharedView = computed(() => Boolean(shareToken.value) || publicView.value)
 
 const statusLabel = computed(() => {
   if (!record.value) return ''
@@ -222,7 +228,11 @@ const moreActions = computed<MoreAction[]>(() => {
   const actions: MoreAction[] = [{ name: '复制单据摘要', key: 'copySummary' }]
   if (!isSharedView.value) {
     actions.push({
-      name: record.value?.type === 'outbound' ? '再开一张出库单' : '再开一张入库单',
+      name: record.value?.type === 'outbound'
+        ? '再开一张出库单'
+        : record.value?.type === 'transfer'
+          ? '再开一张调拨单'
+          : '再开一张入库单',
       key: 'createAnother',
     })
     actions.push({
@@ -235,15 +245,59 @@ const moreActions = computed<MoreAction[]>(() => {
 })
 
 onLoad((options) => {
+  const scene = decodeMiniCodeScene(options?.scene)
   recordId.value = typeof options?.recordId === 'string' ? options.recordId : ''
   shareToken.value = typeof options?.shareToken === 'string' ? options.shareToken : ''
-  void loadRecord()
+  publicDocumentCode.value = ''
+  publicView.value = false
+  if (recordId.value || shareToken.value) {
+    void loadRecord()
+  } else if (scene.startsWith('R')) {
+    publicDocumentCode.value = scene
+    publicView.value = true
+    void loadPublicRecord(scene)
+  } else {
+    void loadRecord()
+  }
 })
+
+function decodeMiniCodeScene(value: unknown) {
+  if (typeof value !== 'string') return ''
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return value
+  }
+}
+
+function retryLoadRecord() {
+  if (publicView.value && publicDocumentCode.value) {
+    void loadPublicRecord(publicDocumentCode.value)
+  } else {
+    void loadRecord()
+  }
+}
+
+async function loadPublicRecord(code: string) {
+  loading.value = true
+  errorMessage.value = ''
+  try {
+    const target = await getPublicStockDocument(code)
+    if (target.kind !== 'record') throw new Error('二维码未关联到库存单据')
+    record.value = target.record
+    recordId.value = target.record.recordId
+    await loadEvidenceUrls(target.record.imageFileIds || [])
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '加载公开单据失败'
+  } finally {
+    loading.value = false
+  }
+}
 
 onShareAppMessage(() => ({
   title: record.value
-    ? `${record.value.type === 'inbound' ? '入库' : '出库'}单据详情`
-    : '出入库单据详情',
+    ? `${record.value.type === 'inbound' ? '入库' : record.value.type === 'outbound' ? '出库' : '调拨'}单据详情`
+    : '库存单据详情',
   path: `/pages/stock/record-detail/index?recordId=${encodeURIComponent(recordId.value)}&shareToken=${encodeURIComponent(shareToken.value)}`,
 }))
 
@@ -263,13 +317,8 @@ async function loadRecord() {
       const result = await getSharedStockRecord(recordId.value, shareToken.value)
       found = result.record
     } else {
-      const result = await listStockRecords(tenantId!)
-      const match = result.records.find((item) => item.recordId === recordId.value)
-      if (!match) {
-        errorMessage.value = '未找到该单据'
-        return
-      }
-      found = match
+      const result = await getStockRecord(tenantId!, recordId.value)
+      found = result.record
       recordId.value = found.recordId
     }
     record.value = found
@@ -320,8 +369,12 @@ function previewEvidence(index: number) {
 
 function summaryText() {
   if (!record.value) return ''
-  const typeLabel = record.value.type === 'inbound' ? '入库' : '出库'
-  const partnerLabel = record.value.type === 'inbound' ? '供应商' : '客户'
+  const typeLabel =
+    record.value.type === 'inbound'
+      ? '入库'
+      : record.value.type === 'outbound'
+        ? '出库'
+        : '调拨'
   const itemLines = detailItems.value.map((item) => {
     const sku = item.skuName && item.skuName !== '默认' ? `（${item.skuName}）` : ''
     const unit = item.unit ? ` ${item.unit}` : ' 件'
@@ -334,8 +387,12 @@ function summaryText() {
     `${typeLabel}单据：${record.value.title}`,
     `单号：${record.value.recordId}`,
     `日期：${record.value.date || '未设置'}`,
-    `${partnerLabel}：${record.value.supplier || '未设置'}`,
-    `仓库：${record.value.warehouse || '未设置'}`,
+    ...(record.value.type === 'transfer'
+      ? [`调拨仓库：${record.value.sourceWarehouse || record.value.warehouse || '未设置'} → ${record.value.destinationWarehouse || '未设置'}`]
+      : [
+          `${record.value.type === 'inbound' ? '供应商' : '客户'}：${record.value.supplier || '未设置'}`,
+          `仓库：${record.value.warehouse || '未设置'}`,
+        ]),
     `记录人：${record.value.recorder || '未设置'}`,
     ...itemLines,
     record.value.notes ? `备注：${record.value.notes}` : '',
@@ -377,9 +434,15 @@ function excelRow(cells: string[], height = 24) {
 function buildTriplicateWorkbook() {
   if (!record.value) return ''
   const isInbound = record.value.type === 'inbound'
-  const typeLabel = isInbound ? '入库单' : '出库单'
-  const partnerLabel = isInbound ? '供应商' : '客户'
-  const thirdSignature = isInbound ? '供应商签收：________' : '客户签收：________'
+  const isTransfer = record.value.type === 'transfer'
+  const transferRecord = record.value.type === 'transfer' ? record.value : undefined
+  const typeLabel = isInbound ? '入库单' : isTransfer ? '调拨单' : '出库单'
+  const partnerLabel = isInbound ? '供应商' : isTransfer ? '调出仓库' : '客户'
+  const thirdSignature = isInbound
+    ? '供应商签收：________'
+    : isTransfer
+      ? '调入仓库签收：________'
+      : '客户签收：________'
   const columns = [
     '<Column ss:Width="40"/>',
     '<Column ss:Width="140"/>',
@@ -401,9 +464,21 @@ function buildTriplicateWorkbook() {
     ]))
     rows.push(excelRow([
       excelCell(partnerLabel, 'Label'),
-      excelCell(record.value.supplier || '', 'Value', 1),
-      excelCell('仓库', 'Label'),
-      excelCell(record.value.warehouse || '', 'Value', 2),
+      excelCell(
+        isTransfer
+          ? transferRecord?.sourceWarehouse || record.value.warehouse || ''
+          : record.value.supplier || '',
+        'Value',
+        1,
+      ),
+      excelCell(isTransfer ? '调入仓库' : '仓库', 'Label'),
+      excelCell(
+        isTransfer
+          ? transferRecord?.destinationWarehouse || ''
+          : record.value.warehouse || '',
+        'Value',
+        2,
+      ),
     ]))
     rows.push(excelRow([
       excelCell('记录人', 'Label'),
@@ -531,41 +606,102 @@ function buildTriplicateWorkbook() {
     </Workbook>`
 }
 
-function exportAndShareExcel() {
-  if (!record.value) return
+async function exportAndOpenPdf() {
+  if (!record.value || printing.value) return
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) {
+    uni.showToast({ title: '请登录并选择工作空间后再打印', icon: 'none' })
+    return
+  }
+  printing.value = true
   try {
-    const wxRuntime = (globalThis as GlobalWithWechat).wx
-    const shareFileMessage = wxRuntime?.shareFileMessage
-    if (!wxRuntime || !shareFileMessage) {
-      throw new Error('当前微信版本暂不支持分享 Excel 文件')
-    }
-    const typeLabel = record.value.type === 'inbound' ? '入库单' : '出库单'
-    const safeRecordId = record.value.recordId.replace(/[^a-zA-Z0-9_-]/g, '_')
-    const fileName = `${typeLabel}-${safeRecordId}.xls`
-    const filePath = `${wxRuntime.env.USER_DATA_PATH}/${fileName}`
-    const fileSystem = wxRuntime.getFileSystemManager()
-    fileSystem.writeFileSync(filePath, buildTriplicateWorkbook(), 'utf8')
-    shareFileMessage.call(wxRuntime, {
-      filePath,
-      fileName,
-      success: () => uni.showToast({ title: 'Excel三联单已分享', icon: 'success' }),
-      fail: (error) => {
-        const message = error.errMsg || 'Excel 文件分享失败'
-        if (message.toLowerCase().includes('cancel')) return
-        console.error('分享Excel三联单失败', error)
-        uni.showToast({ title: message, icon: 'none' })
-      },
+    const currentRecord = record.value
+    const { documentCode, fileId } = await getStockDocumentMiniCode(
+      tenantId,
+      'stock-record',
+      currentRecord.recordId,
+    )
+    const typeLabel =
+      currentRecord.type === 'inbound'
+        ? '入库单'
+        : currentRecord.type === 'outbound'
+          ? '出库单'
+          : '调拨单'
+    const rows = detailItems.value.map((item, index) => {
+      const batchInfo =
+        currentRecord.type === 'inbound'
+          ? [
+              item.batchNo ? `批次 ${item.batchNo}` : '',
+              item.productionDate ? `生产 ${item.productionDate}` : '',
+              item.expiryDate ? `到期 ${item.expiryDate}` : '',
+            ]
+              .filter(Boolean)
+              .join('；')
+          : (item.batchAllocations || [])
+              .map((allocation) => `${allocation.batchNo || '未编号'} × ${allocation.quantity}`)
+              .join('；')
+      return [
+        String(index + 1),
+        item.name,
+        item.skuName === '默认' ? '' : item.skuName || '',
+        item.code || '',
+        item.unit || '',
+        String(item.quantity),
+        batchInfo,
+      ]
     })
+    const warehouse =
+      currentRecord.type === 'transfer'
+        ? `${currentRecord.sourceWarehouse || currentRecord.warehouse} → ${currentRecord.destinationWarehouse}`
+        : currentRecord.warehouse
+    const counterparty =
+      currentRecord.type === 'inbound'
+        ? `供应商：${currentRecord.supplier || '未设置'}`
+        : currentRecord.type === 'outbound'
+          ? `客户：${currentRecord.supplier || '未设置'}`
+          : '业务类型：仓库调拨'
+    openStockDocumentPrint(
+      {
+        title: typeLabel,
+        documentCode,
+        date: currentRecord.date || '',
+        metaRows: [
+          { label: '单号', value: currentRecord.recordId },
+          { label: '日期', value: currentRecord.date || '未设置' },
+          { label: '仓库', value: warehouse || '未设置' },
+          { label: '往来信息', value: counterparty },
+          { label: '记录人', value: currentRecord.recorder || '未设置' },
+          { label: '创建时间', value: formatTimestamp(currentRecord.createdAt) },
+        ],
+        columns: [
+          { label: '序号', weight: 5 },
+          { label: '商品名称', weight: 25 },
+          { label: '规格', weight: 15 },
+          { label: '商品编号', weight: 17 },
+          { label: '单位', weight: 8 },
+          { label: '数量', weight: 8 },
+          { label: '批次/有效期', weight: 22 },
+        ],
+        rows,
+        notes: currentRecord.notes || '',
+        signatures: [
+          '经办人',
+          '复核人',
+          currentRecord.type === 'inbound'
+            ? '供应商签收'
+            : currentRecord.type === 'outbound'
+              ? '客户签收'
+              : '调入仓库签收',
+        ],
+        copies: 3,
+      },
+      fileId,
+    )
   } catch (error) {
-    const message = error instanceof Error
-      ? error.message
-      : typeof error === 'object' && error !== null && 'errMsg' in error
-        ? String(error.errMsg)
-        : 'Excel 文件生成或分享失败'
-    if (!message.toLowerCase().includes('cancel')) {
-      console.error('生成或分享Excel三联单失败', error)
-      uni.showToast({ title: message, icon: 'none' })
-    }
+    console.error('生成库存单据 PDF 失败', error)
+    uni.showToast({ title: error instanceof Error ? error.message : '生成 PDF 失败', icon: 'none' })
+  } finally {
+    printing.value = false
   }
 }
 
@@ -579,7 +715,9 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
     uni.navigateTo({
       url: record.value.type === 'outbound'
         ? '/pages/stock/outbound/index'
-        : '/pages/stock/inbound/index',
+        : record.value.type === 'transfer'
+          ? '/pages/stock/transfer/create/index'
+          : '/pages/stock/inbound/index',
     })
   } else if (key === 'viewRecords') {
     uni.navigateBack({
@@ -709,6 +847,11 @@ function revokeShare() {
 .record-kind.outbound {
   background: #edf5ff;
   color: #1684fc;
+}
+
+.record-kind.transfer {
+  background: #dbeafe;
+  color: #1d4ed8;
 }
 
 .record-status,

@@ -49,6 +49,7 @@
           "van-dropdown-item": "/wxcomponents/vant/dropdown-item/index",
           "van-field": "/wxcomponents/vant/field/index",
           "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index",
           "van-popup": "/wxcomponents/vant/popup/index",
           "van-switch": "/wxcomponents/vant/switch/index"
         }
@@ -68,6 +69,27 @@
           "van-action-sheet": "/wxcomponents/vant/action-sheet/index",
           "van-field": "/wxcomponents/vant/field/index",
           "van-popup": "/wxcomponents/vant/popup/index"
+        }
+      }
+    },
+    {
+      "path": "pages/product/stock-correction/index",
+      "style": {
+        "navigationBarTitleText": "库存校正",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
+      }
+    },
+    {
+      "path": "pages/product/stock-movements/index",
+      "style": {
+        "navigationBarTitleText": "库存流动记录",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-loading": "/wxcomponents/vant/loading/index"
         }
       }
     },
@@ -121,6 +143,18 @@
       }
     },
     {
+      "path": "pages/stock/document-print/index",
+      "style": {
+        "navigationBarTitleText": "生成单据 PDF",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-loading": "/wxcomponents/vant/loading/index"
+        }
+      }
+    },
+    {
       "path": "pages/stock/inbound/index",
       "style": {
         "navigationBarTitleText": "新增入库",
@@ -153,9 +187,9 @@
       }
     },
     {
-      "path": "pages/stock/check/index",
+      "path": "pages/stock/transfer/index",
       "style": {
-        "navigationBarTitleText": "盘点列表",
+        "navigationBarTitleText": "仓库调拨",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8",
@@ -165,9 +199,56 @@
       }
     },
     {
+      "path": "pages/stock/transfer/create/index",
+      "style": {
+        "navigationBarTitleText": "新增调拨",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/check/index",
+      "style": {
+        "navigationBarTitleText": "盘点列表",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-loading": "/wxcomponents/vant/loading/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
+      }
+    },
+    {
       "path": "pages/stock/check/create/index",
       "style": {
         "navigationBarTitleText": "新增盘点",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
+      }
+    },
+    {
+      "path": "pages/stock/check/product-select/index",
+      "style": {
+        "navigationBarTitleText": "选择盘点商品",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-search": "/wxcomponents/vant/search/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/check/detail/index",
+      "style": {
+        "navigationBarTitleText": "盘点详情",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8"

@@ -27,8 +27,8 @@
           <view class="section-bar" />
           <text class="section-title">库存概况</text>
         </view>
-        <view class="section-link-wrap" @click="openInventory">
-          <text class="section-link">查看商品</text>
+        <view class="section-link-wrap" @click="openTenantSelector">
+          <text class="section-link">{{ authStore.currentTenant?.tenantName || '当前租户' }}</text>
           <van-icon name="arrow" size="13px" color="#1684fc" />
         </view>
       </view>
@@ -266,6 +266,10 @@ function openInventory() {
   uni.switchTab({ url: '/pages/product/index' })
 }
 
+function openTenantSelector() {
+  uni.navigateTo({ url: '/pages/tenant/select/index' })
+}
+
 function handleStockIn() {
   uni.navigateTo({ url: '/pages/stock/inbound/index' })
 }
@@ -279,7 +283,7 @@ function handleCheck() {
 }
 
 function handleTransfer() {
-  uni.showToast({ title: '调拨功能正在接入', icon: 'none' })
+  uni.navigateTo({ url: '/pages/stock/transfer/index' })
 }
 
 function handleScan() {
@@ -327,12 +331,14 @@ async function resolveScanResult(content: string) {
     const target = await resolveStockScan(tenantId, content)
     if (target.kind === 'record') {
       destination = `/pages/stock/record-detail/index?recordId=${encodeURIComponent(target.recordId)}`
+    } else if (target.kind === 'stock-check') {
+      destination = `/pages/stock/check/detail/index?checkId=${encodeURIComponent(target.checkId)}`
     } else if (target.kind === 'product') {
       destination = `/pages/product/detail/index?id=${encodeURIComponent(target.productId)}`
     } else if (target.kind === 'ambiguous') {
       message = '该条码对应多个商品，请检查条码'
     } else {
-      message = '未找到对应的入库单、出库单或商品'
+      message = '未找到对应的单据或商品'
     }
   } catch (error) {
     message = error instanceof Error ? error.message : '扫码识别失败，请重试'
@@ -418,9 +424,13 @@ function handleTodoClick() {
 }
 
 .section-link {
+  max-width: 240rpx;
+  overflow: hidden;
   color: #1684fc;
   font-size: 23rpx;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 库存概况三联卡片 */

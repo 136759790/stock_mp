@@ -35,6 +35,36 @@
         </view>
       </view>
 
+      <view class="evidence-card">
+        <view class="section-header evidence-heading">
+          <text class="section-title">本项备注与照片</text>
+          <text class="section-hint">{{ evidenceUrls.length }}/9 张</text>
+        </view>
+        <textarea
+          class="notes-input"
+          :value="notes"
+          maxlength="500"
+          placeholder="填写本项盘点备注（选填）"
+          @input="handleNotesInput"
+        />
+        <view class="image-grid">
+          <view v-for="(url, index) in evidenceUrls" :key="`${index}-${url}`" class="evidence-item">
+            <image
+              v-if="url"
+              class="evidence-image"
+              :src="url"
+              mode="aspectFill"
+              @click="previewEvidence(index)"
+            />
+            <view class="evidence-remove" @click="removeEvidence(index)">×</view>
+          </view>
+          <view v-if="evidenceUrls.length < 9" class="evidence-add" @click="chooseEvidence">
+            <text class="add-photo-plus">＋</text>
+            <text class="add-photo-text">添加照片</text>
+          </view>
+        </view>
+      </view>
+
       <view class="section-header">
         <text class="section-title">批次数量分配</text>
         <text class="section-hint">合计 {{ allocationTotal }} {{ item.unit }}</text>
@@ -111,6 +141,7 @@ import {
   type StockCheckItemSnapshot,
   type StockCheckSkuSnapshot,
 } from '@/services/stock'
+import { cloudService } from '@/services/CloudService'
 
 interface BatchAllocation {
   batchId: string
@@ -133,6 +164,9 @@ const totalSelectionStart = ref(-1)
 const totalSelectionEnd = ref(-1)
 const batchNo = ref('')
 const expiryDate = ref('')
+const notes = ref('')
+const evidenceUrls = ref<string[]>([])
+const evidenceFileIds = ref<string[]>([])
 const today = formatToday()
 const parsedActualTotal = computed(() => {
   if (!actualTotal.value.trim()) return null
@@ -162,7 +196,9 @@ async function loadCountPage(options: Record<string, string>) {
     return
   }
   try {
-    const result = await getStockCheckStatus(tenantId)
+    const result = await getStockCheckStatus(tenantId, {
+      ...(options.checkId ? { checkId: options.checkId } : {}),
+    })
     if (!result.check) {
       errorMessage.value = '没有进行中的盘点，请返回后刷新'
       return
@@ -183,6 +219,9 @@ async function loadCountPage(options: Record<string, string>) {
     const existing = (result.check.counts || []).find(
       (count) => count.productId === productId && (count.skuId || '') === skuId,
     )
+    notes.value = existing?.notes || ''
+    evidenceFileIds.value = [...(existing?.evidenceFileIds || [])]
+    await loadEvidenceUrls(evidenceFileIds.value)
     actualTotal.value = String(existing?.actualQuantity ?? targetSku.quantity)
     batchNo.value = existing?.batchNo || ''
     expiryDate.value = existing?.expiryDate || ''
@@ -313,6 +352,77 @@ function differenceLabel(difference: number) {
   return difference > 0 ? `盘盈 +${difference}` : difference < 0 ? `盘亏 ${difference}` : '无变化'
 }
 
+function handleNotesInput(event: Event & { detail?: { value?: string } }) {
+  notes.value = event.detail?.value ?? (event.target as HTMLTextAreaElement | null)?.value ?? ''
+}
+
+function chooseEvidence() {
+  uni.chooseImage({
+    count: 9 - evidenceUrls.value.length,
+    sizeType: ['compressed'],
+    sourceType: ['album', 'camera'],
+    success: (result) => {
+      const filePaths = Array.isArray(result.tempFilePaths)
+        ? result.tempFilePaths
+        : [result.tempFilePaths]
+      evidenceUrls.value.push(...filePaths)
+      evidenceFileIds.value.push(...filePaths.map(() => ''))
+    },
+    fail: (error) => {
+      if (!error.errMsg?.toLowerCase().includes('cancel')) {
+        uni.showToast({ title: '选择照片失败，请重试', icon: 'none' })
+      }
+    },
+  })
+}
+
+function previewEvidence(index: number) {
+  const urls = evidenceUrls.value.filter(Boolean)
+  const current = evidenceUrls.value[index]
+  if (current) uni.previewImage({ urls, current })
+}
+
+function removeEvidence(index: number) {
+  evidenceUrls.value.splice(index, 1)
+  evidenceFileIds.value.splice(index, 1)
+}
+
+async function loadEvidenceUrls(fileIds: string[]) {
+  const results = await Promise.allSettled(
+    fileIds.map((fileId) => cloudService.getTempFileURL(fileId)),
+  )
+  evidenceUrls.value = results.map((result) =>
+    result.status === 'fulfilled' ? result.value : '',
+  )
+  const failures = results.filter((result) => result.status === 'rejected')
+  failures.forEach((result) => {
+    if (result.status === 'rejected') console.error('加载盘点照片失败', result.reason)
+  })
+  if (failures.length) {
+    uni.showToast({ title: '部分盘点照片加载失败', icon: 'none' })
+  }
+}
+
+async function uploadEvidence(tenantId: string, checkId: string) {
+  const fileIds: string[] = []
+  for (let index = 0; index < evidenceUrls.value.length; index += 1) {
+    const existingFileId = evidenceFileIds.value[index]
+    const fileUrl = evidenceUrls.value[index]
+    if (existingFileId) {
+      fileIds.push(existingFileId)
+    } else if (fileUrl.startsWith('cloud://')) {
+      fileIds.push(fileUrl)
+    } else {
+      fileIds.push(await cloudService.uploadFile(
+        `st/stock-check/${tenantId}/${checkId}/item_${Date.now()}_${index}.png`,
+        fileUrl,
+      ))
+    }
+  }
+  evidenceFileIds.value = fileIds
+  return fileIds
+}
+
 async function saveCount() {
   const tenantId = authStore.currentTenant?.tenantId
   const activeCheck = check.value
@@ -333,10 +443,15 @@ async function saveCount() {
     return
   }
 
-  const count: StockCheckCount = {
+  saving.value = true
+  try {
+    const photoFileIds = await uploadEvidence(tenantId, activeCheck.checkId)
+    const count: StockCheckCount = {
     productId: targetItem.productId,
     skuId: targetSku.skuId,
     actualQuantity: quantity,
+    notes: notes.value,
+    evidenceFileIds: photoFileIds,
     batchQuantities: batchesForCurrentSku().map((batch) => ({
       batchId: batch.batchId,
       actualQuantity:
@@ -346,16 +461,18 @@ async function saveCount() {
     ...(!batchesForCurrentSku().length && quantity > 0
       ? { newBatch: true, batchNo: batchNo.value, expiryDate: expiryDate.value }
       : {}),
-  }
-  const counts = (activeCheck.counts || []).filter(
-    (entry) =>
-      entry.productId !== targetItem.productId ||
-      (entry.skuId || '') !== (targetSku.skuId || ''),
-  )
-  saving.value = true
-  try {
-    await saveStockCheckDraft(tenantId, activeCheck.checkId, [...counts, count])
-    uni.showToast({ title: '实盘数量已保存', icon: 'success' })
+    }
+    const counts = (activeCheck.counts || []).filter(
+      (entry) =>
+        entry.productId !== targetItem.productId ||
+        (entry.skuId || '') !== (targetSku.skuId || ''),
+    )
+    const result = await saveStockCheckDraft(tenantId, activeCheck.checkId, [...counts, count])
+    uni.$emit('stock:check-count-saved', {
+      checkId: activeCheck.checkId,
+      counts: result.counts,
+    })
+    uni.showToast({ title: '本项盘点已保存', icon: 'success' })
     uni.navigateBack()
   } catch (error) {
     uni.showToast({
@@ -415,6 +532,88 @@ function goBack() {
 
 .product-card {
   padding: 24rpx;
+}
+
+.evidence-card {
+  margin-top: 20rpx;
+  padding: 18rpx 22rpx 22rpx;
+  border: 1rpx solid #ebedf0;
+  border-radius: 16rpx;
+  background: #ffffff;
+}
+
+.evidence-heading {
+  margin: 0 0 12rpx;
+}
+
+.notes-input {
+  width: 100%;
+  min-height: 120rpx;
+  padding: 16rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 10rpx;
+  box-sizing: border-box;
+  color: #374151;
+  background: #ffffff;
+  font-size: 23rpx;
+}
+
+.image-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 14rpx;
+}
+
+.evidence-item,
+.evidence-image,
+.evidence-add {
+  width: 132rpx;
+  height: 132rpx;
+  border-radius: 10rpx;
+}
+
+.evidence-item {
+  position: relative;
+}
+
+.evidence-image {
+  display: block;
+}
+
+.evidence-remove {
+  position: absolute;
+  top: -8rpx;
+  right: -8rpx;
+  width: 38rpx;
+  height: 38rpx;
+  border-radius: 12rpx;
+  background: rgba(31, 41, 55, 0.78);
+  color: #ffffff;
+  text-align: center;
+  line-height: 38rpx;
+  font-size: 28rpx;
+}
+
+.evidence-add {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border: 1rpx dashed #d1d5db;
+  box-sizing: border-box;
+  color: #6b7280;
+  background: #fafafa;
+}
+
+.add-photo-plus {
+  font-size: 38rpx;
+  line-height: 1;
+}
+
+.add-photo-text {
+  margin-top: 8rpx;
+  font-size: 20rpx;
 }
 
 .warehouse-label,

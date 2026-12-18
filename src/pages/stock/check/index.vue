@@ -1,14 +1,26 @@
 <template>
   <view class="check-list-page">
+    <view class="top-bar">
+      <van-search
+        :value="keyword"
+        shape="round"
+        background="#ffffff"
+        placeholder="搜索盘点人或备注"
+        @change="handleSearchChange"
+        @search="searchImmediately"
+        @clear="clearSearch"
+      />
+    </view>
+
     <view class="section-heading">
       <view class="section-title-group">
         <view class="section-bar" />
         <text class="section-title">盘点记录</text>
       </view>
-      <text class="section-count">{{ checks.length }} 条</text>
+      <text class="section-count">{{ totalCount }} 条</text>
     </view>
 
-    <view v-if="!loading && activeCheck" class="active-card" hover-class="active-card--hover" @click="openCreate">
+    <view v-if="hasLoaded && activeCheck" class="active-card" hover-class="active-card--hover" @click="openCreate">
       <view class="check-card-top">
         <view class="status-wrap">
           <view class="status-dot" />
@@ -20,26 +32,30 @@
         <view class="check-icon active-icon">盘</view>
         <view class="check-copy">
           <text class="check-title">{{ activeCheck.mode === 'all' ? '全部盘点' : '部分盘点' }}</text>
-          <text class="check-subtitle">{{ activeCheck.warehouse }} · {{ activeCheck.items.length }} 种商品</text>
+          <text class="check-subtitle">{{ activeCheck.warehouse }} · {{ activeCheck.itemCount }} 种商品</text>
         </view>
         <text class="check-arrow">›</text>
       </view>
       <view class="check-meta">
-        <text>仅锁定当前仓库的库存操作</text>
-        <text class="check-action">继续盘点　›</text>
+        <text>盘点人：{{ activeCheck.createdByName || '未知' }}</text>
+        <text class="check-action" @click.stop="openCheckDetail(activeCheck.checkId)">查看详情</text>
       </view>
     </view>
 
-    <view v-if="!loading && completedChecks.length === 0 && !activeCheck" class="state-card">
+    <view v-if="hasLoaded && totalCount === 0" class="state-card">
       <text class="empty-title">暂无盘点记录</text>
-      <text class="empty-description">点击右下角按钮开始新的盘点</text>
+      <text class="empty-description">
+        {{ keyword ? '没有找到匹配的盘点人或备注' : '点击右下角按钮开始新的盘点' }}
+      </text>
     </view>
 
-    <view v-if="!loading && completedChecks.length > 0" class="check-list">
+    <view v-if="hasLoaded && completedChecks.length > 0" class="check-list">
       <view
         v-for="check in completedChecks"
         :key="check.checkId"
         class="check-card"
+        hover-class="check-card--hover"
+        @click="openCheckDetail(check.checkId)"
       >
         <view class="check-card-top">
           <view class="status-wrap">
@@ -61,17 +77,22 @@
           <text class="check-arrow">›</text>
         </view>
         <view class="check-meta">
-          <text>{{ check.warehouse }} · {{ check.items.length }} 种商品</text>
-          <text>开始于 {{ formatDate(check.createdAt) }}</text>
+          <text>{{ check.warehouse }} · {{ check.itemCount }} 种商品 · 盘点人：{{ check.createdByName || '未知' }}</text>
         </view>
       </view>
+    </view>
+
+    <view v-if="hasLoaded && totalCount > 0" class="load-more">
+      <text v-if="loading">正在加载更多...</text>
+      <text v-else-if="currentPage >= totalPages">没有更多记录了</text>
+      <text v-else>继续滚动加载更多</text>
     </view>
 
     <view class="fab-btn" hover-class="fab-btn--hover" @click="openCreate">
       <text class="fab-plus">＋</text>
     </view>
 
-    <view v-if="loading" class="loading-mask">
+    <view v-if="loading && !hasLoaded" class="loading-mask">
       <view class="loading-panel">
         <van-loading type="spinner" color="#1684fc" size="22px" />
         <text>正在加载盘点记录...</text>
@@ -82,45 +103,145 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { onShow } from '@dcloudio/uni-app'
+import { onReachBottom, onShow, onUnload } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
-import { listStockChecks, type StockCheck } from '@/services/stock'
+import { listStockChecks, type StockCheckListItem } from '@/services/stock'
 
 const authStore = useAuthStore()
+const PAGE_SIZE = 50
 const loading = ref(true)
-const checks = ref<StockCheck[]>([])
+const hasLoaded = ref(false)
+const checks = ref<StockCheckListItem[]>([])
+const keyword = ref('')
+const currentPage = ref(1)
+const totalCount = ref(0)
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+let latestRequestId = 0
 
 const activeCheck = computed(() => checks.value.find((check) => check.status === 'active') || null)
 const completedChecks = computed(() =>
   checks.value.filter((check) => check.status === 'completed' || check.status === 'cancelled'),
 )
+const totalPages = computed(() => Math.max(1, Math.ceil(totalCount.value / PAGE_SIZE)))
 
 onShow(() => {
-  void loadChecks()
+  if (hasLoaded.value) {
+    void refreshLoadedPages()
+  } else {
+    void loadChecks(1)
+  }
 })
 
-async function loadChecks() {
+onReachBottom(() => {
+  void loadMore()
+})
+
+onUnload(() => {
+  if (searchTimer !== undefined) clearTimeout(searchTimer)
+})
+
+async function loadChecks(page: number, append = false) {
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) {
+    checks.value = []
+    totalCount.value = 0
     loading.value = false
+    hasLoaded.value = true
     return
   }
+  const requestId = ++latestRequestId
   loading.value = true
   try {
-    const result = await listStockChecks(tenantId)
-    checks.value = result.checks
+    const result = await listStockChecks(tenantId, page, keyword.value.trim())
+    if (requestId !== latestRequestId) return
+    checks.value = append
+      ? mergeChecks(checks.value, result.checks)
+      : result.checks
+    totalCount.value = result.total
+    currentPage.value = result.page
   } catch (error) {
-    uni.showToast({
-      title: error instanceof Error ? error.message : '加载盘点记录失败',
-      icon: 'none',
-    })
+    if (requestId === latestRequestId) {
+      uni.showToast({
+        title: error instanceof Error ? error.message : '加载盘点记录失败',
+        icon: 'none',
+      })
+    }
   } finally {
-    loading.value = false
+    if (requestId === latestRequestId) {
+      loading.value = false
+      hasLoaded.value = true
+    }
   }
+}
+
+async function refreshLoadedPages() {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  const requestId = ++latestRequestId
+  const pagesToRefresh = currentPage.value
+  loading.value = true
+  try {
+    const results = await Promise.all(
+      Array.from({ length: pagesToRefresh }, (_, index) =>
+        listStockChecks(tenantId, index + 1, keyword.value.trim()),
+      ),
+    )
+    if (requestId !== latestRequestId) return
+    checks.value = mergeChecks([], results.flatMap((result) => result.checks))
+    totalCount.value = results[0]?.total || 0
+    currentPage.value = Math.min(
+      pagesToRefresh,
+      Math.max(1, Math.ceil(totalCount.value / PAGE_SIZE)),
+    )
+  } catch (error) {
+    if (requestId === latestRequestId) {
+      uni.showToast({
+        title: error instanceof Error ? error.message : '刷新盘点记录失败',
+        icon: 'none',
+      })
+    }
+  } finally {
+    if (requestId === latestRequestId) loading.value = false
+  }
+}
+
+function mergeChecks(existing: StockCheckListItem[], incoming: StockCheckListItem[]) {
+  const checksById = new Map(existing.map((check) => [check.checkId, check]))
+  incoming.forEach((check) => checksById.set(check.checkId, check))
+  return [...checksById.values()]
+}
+
+function loadMore() {
+  if (loading.value || currentPage.value >= totalPages.value) return
+  void loadChecks(currentPage.value + 1, true)
+}
+
+function handleSearchChange(event: { detail?: string | { value?: string } }) {
+  keyword.value =
+    typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
+  if (searchTimer !== undefined) clearTimeout(searchTimer)
+  searchTimer = setTimeout(searchImmediately, 350)
+}
+
+function searchImmediately() {
+  if (searchTimer !== undefined) clearTimeout(searchTimer)
+  currentPage.value = 1
+  void loadChecks(1)
+}
+
+function clearSearch() {
+  keyword.value = ''
+  searchImmediately()
 }
 
 function openCreate() {
   uni.navigateTo({ url: '/pages/stock/check/create/index' })
+}
+
+function openCheckDetail(checkId: string) {
+  uni.navigateTo({
+    url: `/pages/stock/check/detail/index?checkId=${encodeURIComponent(checkId)}`,
+  })
 }
 
 function formatTimestamp(timestamp: number) {
@@ -134,22 +255,36 @@ function formatTimestamp(timestamp: number) {
   return `${year}-${month}-${day} ${hour}:${minute}`
 }
 
-function formatDate(timestamp: number) {
-  if (!timestamp) return '未记录'
-  const date = new Date(timestamp)
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
 </script>
 
 <style scoped>
 .check-list-page {
   min-height: 100vh;
   box-sizing: border-box;
-  padding: 20rpx 28rpx calc(150rpx + env(safe-area-inset-bottom));
+  padding: calc(20rpx + 104rpx) 28rpx calc(150rpx + env(safe-area-inset-bottom));
   background: #f5f6f8;
+}
+
+.top-bar {
+  position: fixed;
+  z-index: 30;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 104rpx;
+  padding: 12rpx 28rpx;
+  border-bottom: 1rpx solid #ebedf0;
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.top-bar :deep(.van-search) {
+  height: 100%;
+  padding: 0;
+}
+
+.top-bar :deep(.van-search__content) {
+  background: #f3f4f6;
 }
 
 .section-heading {
@@ -252,6 +387,10 @@ function formatDate(timestamp: number) {
 }
 
 .active-card--hover {
+  background: #f9fbff;
+}
+
+.check-card--hover {
   background: #f9fbff;
 }
 
@@ -376,16 +515,27 @@ function formatDate(timestamp: number) {
 
 .check-meta {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  gap: 7rpx;
   margin-top: 16rpx;
   padding-top: 14rpx;
   border-top: 1rpx solid #f0f1f3;
 }
 
 .check-action {
+  align-self: flex-end;
   color: #1f2937;
   font-size: 22rpx;
   font-weight: 600;
+}
+
+.load-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 18rpx;
+  padding: 18rpx 0;
+  color: #6b7280;
+  font-size: 22rpx;
 }
 
 .fab-btn {

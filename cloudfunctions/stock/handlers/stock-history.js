@@ -1,0 +1,426 @@
+"use strict";
+
+const {
+  cloud,
+  db,
+  _,
+  crypto,
+  ITEM_COLLECTION,
+  RECORD_COLLECTION,
+  CHECK_COLLECTION,
+  BATCH_COLLECTION,
+  MOVEMENT_COLLECTION,
+  ensureCollection,
+  getAllQueryData,
+  success,
+  failure,
+  toStockRecord,
+  makeStockDocumentCode
+} = require("../shared");
+
+async function handleStockHistoryAction({ action, event, openid, tenantId, member, data }) {
+  if (action === "getPublicStockDocument") {
+    const code = typeof data.code === "string" ? data.code.trim() : "";
+    if (!/^[RC][a-f0-9]{30}$/i.test(code)) {
+      return failure(400, "单据码无效");
+    }
+
+    const isStockCheck = code.startsWith("C");
+    const collectionName = isStockCheck ? CHECK_COLLECTION : RECORD_COLLECTION;
+    await ensureCollection(collectionName);
+    const result = await db
+      .collection(collectionName)
+      .where({ documentCode: code })
+      .limit(1)
+      .get();
+    const document = result.data[0];
+    if (!document || document.documentCodeVersion !== 2) {
+      return failure(404, "单据不存在或已失效");
+    }
+
+    if (!isStockCheck) {
+      return success({
+        kind: "record",
+        record: { ...toStockRecord(document), miniCodeFileId: "" },
+      });
+    }
+
+    return success({
+      kind: "stock-check",
+      check: {
+        checkId: document._id,
+        mode: document.mode,
+        status: document.status,
+        warehouse: document.warehouse || "",
+        selectedProductIds: [],
+        items: (Array.isArray(document.items) ? document.items : []).map(
+          (item) => ({
+            productId: item.productId || "",
+            name: item.name || "",
+            unit: item.unit || "",
+            quantity: Number(item.quantity || 0),
+            skus: (Array.isArray(item.skus) ? item.skus : []).map((sku) => ({
+              skuId: sku.skuId || "",
+              name: sku.name || "",
+              quantity: Number(sku.quantity || 0),
+            })),
+          }),
+        ),
+        counts: (Array.isArray(document.counts) ? document.counts : []).map(
+          (count) => ({
+            productId: count.productId || "",
+            skuId: count.skuId || "",
+            actualQuantity: Number(count.actualQuantity || 0),
+            notes: count.notes || "",
+            evidenceFileIds: (Array.isArray(count.evidenceFileIds)
+              ? count.evidenceFileIds
+              : []
+            ).filter(
+              (fileId) =>
+                typeof fileId === "string" && fileId.startsWith("cloud://"),
+            ),
+          }),
+        ),
+        legacyCounts: (Array.isArray(document.legacyCounts)
+          ? document.legacyCounts
+          : []
+        ).map((count) => ({
+          productId: count.productId || "",
+          skuId: count.skuId || "",
+          actualQuantity: Number(count.actualQuantity || 0),
+          notes: count.notes || "",
+          evidenceFileIds: (Array.isArray(count.evidenceFileIds)
+            ? count.evidenceFileIds
+            : []
+          ).filter(
+            (fileId) =>
+              typeof fileId === "string" && fileId.startsWith("cloud://"),
+          ),
+        })),
+        notes: document.notes || "",
+        evidenceFileIds: (Array.isArray(document.evidenceFileIds)
+          ? document.evidenceFileIds
+          : []
+        ).filter(
+          (fileId) =>
+            typeof fileId === "string" && fileId.startsWith("cloud://"),
+        ),
+        createdByName: document.createdByName || "",
+        createdAt: document.createdAt || 0,
+        completedAt: document.completedAt || 0,
+      },
+    });
+  }
+
+  if (action === "getStockMiniCode") {
+    if (data.kind !== "stock-check" && data.kind !== "stock-record") {
+      return failure(400, "单据类型无效");
+    }
+    const kind = data.kind;
+    const documentId =
+      typeof data.documentId === "string" ? data.documentId.trim() : "";
+    if (!documentId) return failure(400, "单据编号无效");
+
+    const collectionName =
+      kind === "stock-check" ? CHECK_COLLECTION : RECORD_COLLECTION;
+    await ensureCollection(collectionName);
+    const result = await db
+      .collection(collectionName)
+      .where({ _id: documentId, tenantId })
+      .limit(1)
+      .get();
+    const document = result.data[0];
+    if (!document) return failure(404, "单据不存在");
+
+    const existingCode =
+      typeof document.documentCode === "string" ? document.documentCode : "";
+    const isCurrentCode =
+      document.documentCodeVersion === 2 &&
+      new RegExp(`^${kind === "stock-check" ? "C" : "R"}[a-f0-9]{30}$`, "i").test(existingCode);
+    const scene =
+      isCurrentCode
+        ? existingCode
+        : makeStockDocumentCode(kind);
+    const hasCachedCode =
+      isCurrentCode &&
+      typeof document.miniCodeFileId === "string" &&
+      document.miniCodeFileId.startsWith("cloud://");
+
+    let fileId = hasCachedCode ? document.miniCodeFileId : "";
+    if (!hasCachedCode) {
+      const page =
+        kind === "stock-check"
+          ? "pages/stock/check/detail/index"
+          : "pages/stock/record-detail/index";
+      const codeResult = await cloud.openapi.wxacode.getUnlimited({
+        scene,
+        page,
+        width: 430,
+        checkPath: true,
+        envVersion: "release",
+      });
+      const uploadResult = await cloud.uploadFile({
+        cloudPath: `st/stock-document-codes/${scene}.png`,
+        fileContent: codeResult.buffer,
+      });
+      fileId = uploadResult.fileID;
+      if (typeof fileId !== "string" || !fileId.startsWith("cloud://")) {
+        throw new Error("小程序码上传后未返回文件 ID");
+      }
+      await db.collection(collectionName).doc(documentId).update({
+        data: {
+          documentCode: scene,
+          documentCodeVersion: 2,
+          miniCodeFileId: fileId,
+        },
+      });
+    }
+    return success({ documentCode: scene, fileId });
+  }
+
+  if (action === "createStockRecordShare" || action === "revokeStockRecordShare") {
+    const recordId = typeof data.recordId === "string" ? data.recordId.trim() : "";
+    if (!recordId) {
+      return failure(400, "单据编号无效");
+    }
+    await ensureCollection(RECORD_COLLECTION);
+    const result = await db
+      .collection(RECORD_COLLECTION)
+      .where({ _id: recordId, tenantId })
+      .limit(1)
+      .get();
+    const record = result.data[0];
+    if (!record) {
+      return failure(404, "单据不存在");
+    }
+
+    if (action === "revokeStockRecordShare") {
+      await db.collection(RECORD_COLLECTION).doc(recordId).update({
+        data: { shareToken: "" },
+      });
+      return success({ shareToken: "" }, "单据分享已关闭");
+    }
+
+    const shareToken =
+      typeof record.shareToken === "string" &&
+      /^[a-f0-9]{48}$/.test(record.shareToken)
+        ? record.shareToken
+        : crypto.randomBytes(24).toString("hex");
+    if (shareToken !== record.shareToken) {
+      await db.collection(RECORD_COLLECTION).doc(recordId).update({
+        data: { shareToken },
+      });
+    }
+    return success({ shareToken }, "单据分享链接已准备");
+  }
+
+  if (action === "resolveStockScan") {
+    const code = typeof data.code === "string" ? data.code.trim() : "";
+    if (!code) return failure(400, "扫码内容不能为空");
+
+    await ensureCollection(RECORD_COLLECTION);
+    const recordResult = await db
+      .collection(RECORD_COLLECTION)
+      .where({ tenantId, _id: code })
+      .limit(1)
+      .get();
+    if (recordResult.data[0]) {
+      return success({
+        kind: "record",
+        recordId: recordResult.data[0]._id,
+      });
+    }
+    const codedRecordResult = await db
+      .collection(RECORD_COLLECTION)
+      .where({ tenantId, documentCode: code })
+      .limit(1)
+      .get();
+    if (codedRecordResult.data[0]) {
+      return success({
+        kind: "record",
+        recordId: codedRecordResult.data[0]._id,
+      });
+    }
+    if (code.startsWith("C")) {
+      await ensureCollection(CHECK_COLLECTION);
+      const checkResult = await db
+        .collection(CHECK_COLLECTION)
+        .where({ tenantId, documentCode: code })
+        .limit(1)
+        .get();
+      if (checkResult.data[0]) {
+        return success({
+          kind: "stock-check",
+          checkId: checkResult.data[0]._id,
+        });
+      }
+    }
+
+    const productResult = await db
+      .collection(ITEM_COLLECTION)
+      .where(
+        _.and([
+          { tenantId },
+          _.or([
+            { code },
+            { barcode: code },
+            { "skus.code": code },
+            { "skus.barcode": code },
+          ]),
+        ]),
+      )
+      .limit(2)
+      .get();
+    if (productResult.data.length > 1) {
+      return success({ kind: "ambiguous" });
+    }
+    if (productResult.data[0]) {
+      return success({
+        kind: "product",
+        productId: productResult.data[0]._id,
+      });
+    }
+    return success({ kind: "notFound" });
+  }
+
+  if (action === "listStockRecords") {
+    await ensureCollection(RECORD_COLLECTION);
+    const result = await db
+      .collection(RECORD_COLLECTION)
+      .where({ tenantId })
+      .orderBy("createdAt", "desc")
+      .limit(100)
+      .get();
+    const records = result.data.map(toStockRecord);
+    return success({ records });
+  }
+
+  if (action === "getStockRecord") {
+    const recordId = typeof data.recordId === "string" ? data.recordId.trim() : "";
+    if (!recordId) return failure(400, "单据编号无效");
+    await ensureCollection(RECORD_COLLECTION);
+    const result = await db
+      .collection(RECORD_COLLECTION)
+      .where({ _id: recordId, tenantId })
+      .limit(1)
+      .get();
+    if (!result.data[0]) return failure(404, "单据不存在");
+    return success({ record: toStockRecord(result.data[0]) });
+  }
+
+  if (action === "listProductStockMovements") {
+    const productId = typeof data.productId === "string" ? data.productId.trim() : "";
+    const batchId = typeof data.batchId === "string" ? data.batchId.trim() : "";
+    const skuId = typeof data.skuId === "string" ? data.skuId.trim() : null;
+    const warehouse = typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    const requestedPage = Number(data.page);
+    if (!productId) return failure(400, "商品 ID 无效");
+    const page = Number.isSafeInteger(requestedPage) && requestedPage > 0
+      ? requestedPage
+      : 1;
+    const pageSize = 50;
+
+    await ensureCollection(MOVEMENT_COLLECTION);
+    const filter = { tenantId, productId };
+    if (batchId) filter.batchId = batchId;
+    if (skuId !== null) filter.skuId = skuId;
+    if (warehouse) filter.warehouse = warehouse;
+    const [countResult, result] = await Promise.all([
+      db.collection(MOVEMENT_COLLECTION).where(filter).count(),
+      db.collection(MOVEMENT_COLLECTION)
+        .where(filter)
+        .orderBy("createdAt", "desc")
+        .skip((page - 1) * pageSize)
+        .limit(pageSize)
+        .get(),
+    ]);
+    const productResult = await db.collection(ITEM_COLLECTION)
+      .where({ _id: productId, tenantId })
+      .limit(1)
+      .get();
+    const productSkus = Array.isArray(productResult.data[0]?.skus)
+      ? productResult.data[0].skus
+      : [];
+    const skus = productSkus.length
+      ? productSkus.map((sku) => ({
+          skuId: sku.skuId || "",
+          name: sku.name || "默认规格",
+        }))
+      : [{ skuId: "", name: "默认规格" }];
+    const movements = result.data.map((entry) => ({
+      movementId: entry._id,
+      recordId: entry.sourceId || "",
+      productId: entry.productId,
+      productName: entry.productName || "",
+      skuId: entry.skuId || "",
+      skuName: entry.skuName || "默认规格",
+      type: entry.movementType,
+      title: entry.title || "",
+      warehouse: entry.warehouse || "",
+      date: entry.date || "",
+      createdAt: Number(entry.createdAt || 0),
+      quantity: Number(entry.quantityDelta || 0),
+      ...(Number.isFinite(Number(entry.beforeQuantity))
+        ? { beforeQuantity: Number(entry.beforeQuantity) }
+        : {}),
+      ...(Number.isFinite(Number(entry.afterQuantity))
+        ? { afterQuantity: Number(entry.afterQuantity) }
+        : {}),
+      unit: entry.unit || "",
+      recorder: entry.recorder || entry.createdByName || "",
+      batchId: entry.batchId || "",
+      batchNo: entry.batchNo || "",
+      batchDetails: entry.batchNo ? [entry.batchNo] : [],
+      notes: entry.notes || "",
+    }));
+    return success({
+      movements,
+      skus,
+      total: Number(countResult.total || 0),
+      page,
+      pageSize,
+    });
+  }
+
+  if (action === "listStockBatches") {
+    await ensureCollection(BATCH_COLLECTION);
+    const productId =
+      typeof data.productId === "string" ? data.productId.trim() : "";
+    const skuId =
+      typeof data.skuId === "string" ? data.skuId.trim() : "";
+    const warehouse =
+      typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    let query = db.collection(BATCH_COLLECTION).where({ tenantId });
+    if (productId) query = query.where({ productId });
+    if (skuId) query = query.where({ skuId });
+    if (warehouse) query = query.where({ warehouse });
+    const batchData = await getAllQueryData(
+      query.orderBy("createdAt", "desc"),
+    );
+    const batches = batchData.map((batch) => ({
+      batchId: batch._id,
+      productId: batch.productId,
+      skuId: batch.skuId || "",
+      skuName: batch.skuName || "",
+      productName: batch.productName || "",
+      productCode: batch.productCode || "",
+      batchNo: batch.batchNo || "",
+      warehouse: batch.warehouse || "",
+      inboundDate: batch.inboundDate || "",
+      productionDate: batch.productionDate || "",
+      shelfLifeDays: Number(batch.shelfLifeDays || 0),
+      expiryDate: batch.expiryDate || "",
+      initialQuantity: Number(batch.initialQuantity || 0),
+      remainingQuantity: Number(batch.remainingQuantity || 0),
+      inboundRecordId: batch.inboundRecordId || "",
+      status: batch.status || "active",
+      createdAt: Number(batch.createdAt || 0),
+      updatedAt: Number(batch.updatedAt || 0),
+    }));
+    return success({ batches });
+  }
+
+  return null;
+}
+
+module.exports = handleStockHistoryAction;

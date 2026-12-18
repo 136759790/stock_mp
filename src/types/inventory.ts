@@ -71,3 +71,11 @@ export interface InventoryItemInput {
   skus?: ProductSkuInput[]
 }
 
+export type InventoryItemUpdateInput = Omit<
+  InventoryItemInput,
+  'skus' | 'highStockThreshold'
+> & {
+  highStockThreshold?: number | string
+  skus?: Array<ProductSkuInput & { skuId?: string }>
+}
+

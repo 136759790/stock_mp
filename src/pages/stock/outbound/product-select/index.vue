@@ -121,7 +121,7 @@
         <view class="sheet-header">
           <view class="sheet-title-wrap">
             <text class="sheet-title">
-              {{ activeProduct?.name || '选择出库批次' }}{{ activeSku && activeSku.name !== '默认' ? ` (${activeSku.name})` : '' }}
+              {{ activeProduct?.name || (isTransferFlow ? '选择调拨批次' : '选择出库批次') }}{{ activeSku && activeSku.name !== '默认' ? ` (${activeSku.name})` : '' }}
             </text>
             <text class="sheet-subtitle">仓库：{{ warehouseName || '未选择' }} · 可用 {{ availableQuantity }} 件</text>
           </view>
@@ -130,10 +130,12 @@
 
         <view v-if="batchLoading" class="sheet-state">正在读取批次库存...</view>
         <view v-else-if="batchError" class="sheet-error">{{ batchError }}</view>
-        <view v-else-if="activeBatches.length === 0" class="sheet-state">该仓库暂无可出库批次</view>
+        <view v-else-if="activeBatches.length === 0" class="sheet-state">
+          {{ isTransferFlow ? '该仓库暂无可调拨批次' : '该仓库暂无可出库批次' }}
+        </view>
         <template v-else>
           <view class="quantity-section">
-            <text class="sheet-label">出库数量</text>
+            <text class="sheet-label">{{ isTransferFlow ? '调拨数量' : '出库数量' }}</text>
             <view class="quantity-control">
               <view class="quantity-button" @click="adjustQuantity(-1)">−</view>
               <input class="quantity-input" type="number" :value="quantityInput"
@@ -143,7 +145,7 @@
           </view>
 
           <view class="strategy-section">
-            <text class="sheet-label">出库策略</text>
+            <text class="sheet-label">批次分配策略</text>
             <view class="strategy-options">
               <view class="strategy-option" :class="{ active: selectedStrategy === 'fifo' }"
                 @click="selectAutoStrategy('fifo')">先进先出</view>
@@ -209,6 +211,7 @@ const keyword = ref('')
 const cart = ref<Record<string, OutboundRecordItem>>({})
 const expandedProductIds = ref<Record<string, boolean>>({})
 const warehouseName = ref('')
+const isTransferFlow = ref(false)
 const showSheet = ref(false)
 const activeProduct = ref<InventoryItem | null>(null)
 const activeSku = ref<ProductSku | null>(null)
@@ -267,6 +270,9 @@ const manualTotal = computed(() =>
 
 onLoad((pageOptions) => {
   uni.$on('stock:outbound-batches-selected', handleManualBatchesSelected)
+  uni.$on('stock:transfer-batches-selected', handleManualBatchesSelected)
+  isTransferFlow.value = pageOptions?.workflow === 'transfer'
+  if (isTransferFlow.value) uni.setNavigationBarTitle({ title: '选择调拨商品' })
   if (typeof pageOptions?.warehouse === 'string') {
     try {
       warehouseName.value = decodeURIComponent(pageOptions.warehouse)
@@ -323,6 +329,7 @@ onLoad((pageOptions) => {
 
 onUnload(() => {
   uni.$off('stock:outbound-batches-selected', handleManualBatchesSelected)
+  uni.$off('stock:transfer-batches-selected', handleManualBatchesSelected)
 })
 
 function isOutboundStrategy(value: unknown): value is OutboundStrategy {
@@ -432,7 +439,9 @@ async function openProductSheet(item: InventoryItem, addOne = false, sku?: Produ
   }))
 
   if (!warehouseName.value) {
-    batchError.value = '请先返回出库单选择出货仓库'
+    batchError.value = isTransferFlow.value
+      ? '请先返回调拨单选择调出仓库'
+      : '请先返回出库单选择出货仓库'
     return
   }
 
@@ -513,11 +522,11 @@ function openBatchSelect() {
   if (!item) return
   const quantity = Number(quantityInput.value)
   if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-    uni.showToast({ title: '请先输入有效的出库数量', icon: 'none' })
+    uni.showToast({ title: `请先输入有效的${isTransferFlow.value ? '调拨' : '出库'}数量`, icon: 'none' })
     return
   }
   if (quantity > availableQuantity.value) {
-    uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
+    uni.showToast({ title: `${isTransferFlow.value ? '调拨' : '出库'}数量超过该仓库可用库存`, icon: 'none' })
     return
   }
   navigateToBatchSelect(item, quantity, manualBatchAllocations.value, false, activeSku.value)
@@ -548,6 +557,7 @@ function navigateToBatchSelect(
     `maxQuantity=${maxQuantity}`,
     `selected=${selected}`,
     `applyToCart=${applyToCart ? '1' : '0'}`,
+    ...(isTransferFlow.value ? ['workflow=transfer'] : []),
   ].join('&')
   uni.navigateTo({ url: `/pages/stock/outbound/batch-select/index?${query}` })
 }
@@ -623,17 +633,17 @@ function confirmProduct() {
   let batchAllocations: StockBatchAllocation[] | undefined
   if (selectedStrategy.value === 'manual') {
     if (manualBatchAllocations.value.length === 0 || manualTotal.value !== quantity) {
-      uni.showToast({ title: '手动批次数量需要与出库数量一致', icon: 'none' })
+      uni.showToast({ title: `手动批次数量需要与${isTransferFlow.value ? '调拨' : '出库'}数量一致`, icon: 'none' })
       return
     }
     batchAllocations = manualBatchAllocations.value.map((allocation) => ({ ...allocation }))
   }
   if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-    uni.showToast({ title: '请输入有效的出库数量', icon: 'none' })
+    uni.showToast({ title: `请输入有效的${isTransferFlow.value ? '调拨' : '出库'}数量`, icon: 'none' })
     return
   }
   if (quantity > availableQuantity.value) {
-    uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
+    uni.showToast({ title: `${isTransferFlow.value ? '调拨' : '出库'}数量超过该仓库可用库存`, icon: 'none' })
     return
   }
   const sku = activeSku.value
@@ -664,12 +674,12 @@ function increaseProductQuantity(item: InventoryItem, sku?: ProductSku) {
   const current = existing?.quantity || 0
   const maxQuantity = sku ? sku.quantity : item.quantity
   if (current >= maxQuantity) {
-    uni.showToast({ title: '出库数量超过该仓库可用库存', icon: 'none' })
+    uni.showToast({ title: `${isTransferFlow.value ? '调拨' : '出库'}数量超过该仓库可用库存`, icon: 'none' })
     return
   }
   if (existing?.outboundStrategy === 'manual') {
     if (!existing.batchAllocations?.length) {
-      uni.showToast({ title: '请重新选择手动出库批次', icon: 'none' })
+      uni.showToast({ title: `请重新选择手动${isTransferFlow.value ? '调拨' : '出库'}批次`, icon: 'none' })
       return
     }
     navigateToBatchSelect(item, current + 1, existing.batchAllocations, true, sku)
@@ -696,7 +706,7 @@ function decreaseProductQuantity(item: InventoryItem, sku?: ProductSku) {
   }
   if (existing.outboundStrategy === 'manual') {
     if (!existing.batchAllocations?.length) {
-      uni.showToast({ title: '请重新选择手动出库批次', icon: 'none' })
+      uni.showToast({ title: `请重新选择手动${isTransferFlow.value ? '调拨' : '出库'}批次`, icon: 'none' })
       return
     }
     const allocations = existing.batchAllocations.map((allocation) => ({ ...allocation }))
@@ -723,7 +733,12 @@ function decreaseProductQuantity(item: InventoryItem, sku?: ProductSku) {
 }
 
 function completeSelection() {
-  uni.$emit('stock:outbound-products-selected', Object.values(cart.value))
+  uni.$emit(
+    isTransferFlow.value
+      ? 'stock:transfer-products-selected'
+      : 'stock:outbound-products-selected',
+    Object.values(cart.value),
+  )
   uni.navigateBack()
 }
 </script>
