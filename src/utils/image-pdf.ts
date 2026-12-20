@@ -1,40 +1,37 @@
-const PAGE_WIDTH = 595.28
-const PAGE_HEIGHT = 841.89
+const MM_PER_INCH = 25.4
+const PDF_POINTS_PER_INCH = 72
 
-export function createImagePdf(images: Uint8Array[]): ArrayBuffer {
-  if (!images.length) throw new Error('PDF 至少需要一页内容')
+export function createImagePdf(
+  image: Uint8Array,
+  pageSize: { widthMm: number; heightMm: number },
+): ArrayBuffer {
+  if (!Number.isFinite(pageSize.widthMm) || pageSize.widthMm <= 0) {
+    throw new Error('PDF 页面宽度无效')
+  }
+  if (!Number.isFinite(pageSize.heightMm) || pageSize.heightMm <= 0) {
+    throw new Error('PDF 页面高度无效')
+  }
 
+  const pageWidth = (pageSize.widthMm / MM_PER_INCH) * PDF_POINTS_PER_INCH
+  const pageHeight = (pageSize.heightMm / MM_PER_INCH) * PDF_POINTS_PER_INCH
+  const { width, height } = readJpegDimensions(image)
+  const pageContent = ascii(
+    `q\n${pageWidth.toFixed(2)} 0 0 ${pageHeight.toFixed(2)} 0 0 cm\n/Im0 Do\nQ`,
+  )
   const objectBodies: Uint8Array[] = [
     ascii('<< /Type /Catalog /Pages 2 0 R >>'),
+    ascii('<< /Type /Pages /Kids [3 0 R] /Count 1 >>'),
     ascii(
-      `<< /Type /Pages /Kids [${images
-        .map((_, index) => `${3 + index * 3} 0 R`)
-        .join(' ')}] /Count ${images.length} >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pageWidth.toFixed(2)} ${pageHeight.toFixed(2)}] ` +
+        `/Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`,
     ),
+    stream(
+      `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} ` +
+        `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${image.length} >>`,
+      image,
+    ),
+    stream(`<< /Length ${pageContent.length} >>`, pageContent),
   ]
-
-  images.forEach((image, index) => {
-    const pageObjectId = 3 + index * 3
-    const imageObjectId = pageObjectId + 1
-    const contentObjectId = pageObjectId + 2
-    const { width, height } = readJpegDimensions(image)
-    const content = ascii(
-      `q\n${PAGE_WIDTH} 0 0 ${PAGE_HEIGHT} 0 0 cm\n/Im0 Do\nQ`,
-    )
-    objectBodies.push(
-      ascii(
-        `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${PAGE_WIDTH} ${PAGE_HEIGHT}] ` +
-          `/Resources << /XObject << /Im0 ${imageObjectId} 0 R >> >> ` +
-          `/Contents ${contentObjectId} 0 R >>`,
-      ),
-      stream(
-        `<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} ` +
-          `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${image.length} >>`,
-        image,
-      ),
-      stream(`<< /Length ${content.length} >>`, content),
-    )
-  })
 
   const parts: Uint8Array[] = [ascii('%PDF-1.4\n')]
   const offsets = [0]

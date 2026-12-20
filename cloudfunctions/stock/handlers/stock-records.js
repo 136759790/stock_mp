@@ -62,6 +62,21 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
     await ensureCollection(RECORD_COLLECTION);
     await ensureCollection(BATCH_COLLECTION);
     await ensureCollection(MOVEMENT_COLLECTION);
+    const approvalTaskId =
+      typeof data.approvalTaskId === "string" ? data.approvalTaskId.trim() : "";
+    if (approvalTaskId) {
+      const existingResult = await db
+        .collection(RECORD_COLLECTION)
+        .where({ tenantId, approvalTaskId })
+        .limit(1)
+        .get();
+      if (existingResult.data[0]) {
+        return success(
+          { record: existingResult.data[0] },
+          "入库审批已完成",
+        );
+      }
+    }
 
     const normalizedItems = [];
     for (const item of items) {
@@ -115,6 +130,14 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
     }
 
     const createdByName = await getCreatedByName(openid);
+    const recordCreatorOpenid =
+      typeof data.approvalSubmitterOpenid === "string"
+        ? data.approvalSubmitterOpenid
+        : openid;
+    const recordCreatorName =
+      recordCreatorOpenid === openid
+        ? createdByName
+        : await getCreatedByName(recordCreatorOpenid);
     const transaction = await db.startTransaction();
     try {
       for (const entry of normalizedItems) {
@@ -208,8 +231,11 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
         notes,
         type: "inbound",
         status: "completed",
-        createdBy: openid,
-        createdByName,
+        ...(approvalTaskId
+          ? { approvalTaskId, approvalStatus: "approved" }
+          : {}),
+        createdBy: recordCreatorOpenid,
+        createdByName: recordCreatorName,
         createdAt: now,
         updatedAt: now,
       };
@@ -333,6 +359,21 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
     await ensureCollection(RECORD_COLLECTION);
     await ensureCollection(BATCH_COLLECTION);
     await ensureCollection(MOVEMENT_COLLECTION);
+    const approvalTaskId =
+      typeof data.approvalTaskId === "string" ? data.approvalTaskId.trim() : "";
+    if (approvalTaskId) {
+      const existingResult = await db
+        .collection(RECORD_COLLECTION)
+        .where({ tenantId, approvalTaskId })
+        .limit(1)
+        .get();
+      if (existingResult.data[0]) {
+        return success(
+          { record: existingResult.data[0] },
+          "出库审批已完成",
+        );
+      }
+    }
 
     const normalizedItems = [];
     for (const item of items) {
@@ -402,6 +443,14 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
     }
 
     const createdByName = await getCreatedByName(openid);
+    const recordCreatorOpenid =
+      typeof data.approvalSubmitterOpenid === "string"
+        ? data.approvalSubmitterOpenid
+        : openid;
+    const recordCreatorName =
+      recordCreatorOpenid === openid
+        ? createdByName
+        : await getCreatedByName(recordCreatorOpenid);
     const transaction = await db.startTransaction();
     try {
       const movementRows = [];
@@ -626,8 +675,11 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
         notes,
         type: "outbound",
         status: "completed",
-        createdBy: openid,
-        createdByName,
+        ...(approvalTaskId
+          ? { approvalTaskId, approvalStatus: "approved" }
+          : {}),
+        createdBy: recordCreatorOpenid,
+        createdByName: recordCreatorName,
         createdAt: now,
         updatedAt: now,
       };

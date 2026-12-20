@@ -371,6 +371,100 @@ async function saveTenantRoles(openid, tenantId, data) {
   return await getTenantRoles(openid, tenantId);
 }
 
+function defaultTenantApprovalFlows() {
+  return {
+    inbound: { enabled: false, stages: [] },
+    outbound: { enabled: false, stages: [] },
+    transfer: { enabled: false, stages: [] },
+    stockCheck: { enabled: false, stages: [] },
+  };
+}
+
+async function getTenantApprovalFlows(openid, tenantId) {
+  const operator = await getTenantMember(openid, tenantId);
+  if (!operator) return failure(403, "无权访问该租户");
+
+  const result = await db.collection(TENANT_COLLECTION).doc(tenantId).get();
+  const tenant = result.data;
+  if (!tenant || tenant.status !== "active") {
+    return failure(404, "空间不存在或已停用");
+  }
+  return success(
+    { flows: tenant.approvalFlows || defaultTenantApprovalFlows() },
+    "审批流程加载成功",
+  );
+}
+
+async function saveTenantApprovalFlows(openid, tenantId, data) {
+  const operator = await getTenantMember(openid, tenantId);
+  if (!operator) return failure(403, "无权访问该租户");
+  if (operator.role !== "admin") {
+    return failure(403, "仅管理员可以设置审批流程");
+  }
+
+  if (!data || !data.flows || typeof data.flows !== "object") {
+    return failure(400, "审批流程设置无效");
+  }
+  const submitted = data.flows;
+  const defaults = defaultTenantApprovalFlows();
+  const normalized = {};
+  const roleResult = await db
+    .collection(TENANT_ROLE_COLLECTION)
+    .where({ tenantId, status: "active" })
+    .limit(100)
+    .get();
+  const validRoles = new Set([
+    "admin",
+    "user",
+    ...(roleResult.data || []).map((role) => role.value),
+  ]);
+
+  for (const type of Object.keys(defaults)) {
+    if (!Object.prototype.hasOwnProperty.call(submitted, type)) {
+      return failure(400, `缺少${type}审批流程设置`);
+    }
+    const flow = submitted[type] && typeof submitted[type] === "object"
+      ? submitted[type]
+      : {};
+    if (typeof flow.enabled !== "boolean" || !Array.isArray(flow.stages)) {
+      return failure(400, "审批流程设置格式无效");
+    }
+    const enabled = flow.enabled === true;
+    const rawStages = flow.stages;
+    if (enabled && (rawStages.length < 1 || rawStages.length > 5)) {
+      return failure(400, "启用审批的单据类型须设置 1 至 5 个审批级别");
+    }
+
+    const stages = [];
+    for (const stage of rawStages) {
+      const role =
+        stage && typeof stage.role === "string" ? stage.role.trim() : "";
+      const signMode = stage && stage.signMode;
+      if (!validRoles.has(role)) {
+        return failure(400, "审批流程中包含无效角色，请刷新后重试");
+      }
+      if (signMode !== "any" && signMode !== "all") {
+        return failure(400, "审批签署方式无效");
+      }
+      const memberResult = await db
+        .collection(MEMBER_COLLECTION)
+        .where({ tenantId, status: "active", role })
+        .limit(100)
+        .get();
+      if (!memberResult.data.length) {
+        return failure(400, `角色“${role}”目前没有成员，无法设置为审批人`);
+      }
+      stages.push({ role, signMode });
+    }
+    normalized[type] = { enabled, stages };
+  }
+
+  await db.collection(TENANT_COLLECTION).doc(tenantId).update({
+    data: { approvalFlows: normalized, updatedAt: Date.now() },
+  });
+  return success({ flows: normalized }, "审批流程保存成功");
+}
+
 async function listTenantMembers(openid, tenantId) {
   const operator = await getTenantMember(openid, tenantId);
   if (!operator) return failure(403, "无权访问该租户");
@@ -621,4 +715,6 @@ module.exports = {
   joinTenantByInvite,
   getTenantRoles,
   saveTenantRoles,
+  getTenantApprovalFlows,
+  saveTenantApprovalFlows,
 };

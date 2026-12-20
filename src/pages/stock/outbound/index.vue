@@ -334,6 +334,17 @@ async function save() {
       imageFileIds: evidenceFileIds.value,
       notes: notes.value,
     })
+    if ('pendingApproval' in result && result.pendingApproval) {
+      uni.showToast({ title: '已提交审批，库存暂未更新', icon: 'success' })
+      setTimeout(() => {
+        uni.reLaunch({ url: '/pages/stock/approvals/index' })
+      }, 350)
+      return
+    }
+    if (!('record' in result)) {
+      uni.showToast({ title: '单据提交结果无效', icon: 'none' })
+      return
+    }
     const record = result.record as Record<string, unknown>
     const recordId = typeof record._id === 'string' ? record._id : ''
     const successParams = [

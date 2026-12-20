@@ -24,6 +24,8 @@ const RECORD_COLLECTION = "st_stock_records";
 const BATCH_COLLECTION = "st_stock_batches";
 const CHECK_COLLECTION = "st_stock_checks";
 const MOVEMENT_COLLECTION = "st_stock_movements";
+const APPROVAL_COLLECTION = "st_approval_tasks";
+const SETTING_COLLECTION = "st_setting";
 const FIXED_STOCK_TYPES = {
   inbound: ["采购入库", "退货入库", "调拨入库", "盘点入库"],
   outbound: ["销售出库", "采购退货", "调拨出库", "盘点出库"],
@@ -937,6 +939,8 @@ module.exports = {
   BATCH_COLLECTION,
   CHECK_COLLECTION,
   MOVEMENT_COLLECTION,
+  APPROVAL_COLLECTION,
+  SETTING_COLLECTION,
   FIXED_STOCK_TYPES,
   getShanghaiDatePrefix,
   createSkuId,

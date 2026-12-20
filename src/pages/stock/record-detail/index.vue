@@ -149,13 +149,17 @@ import {
   getPublicStockDocument,
   getStockRecord,
   getStockDocumentMiniCode,
+  getStockPrintSettings,
   getSharedStockRecord,
   type OutboundStrategy,
   type StockBatchAllocation,
   type StockRecord,
   revokeStockRecordShare,
 } from '@/services/stock'
-import { openStockDocumentPrint } from '@/utils/stock-document-print'
+import {
+  guideToStockPrintSettings,
+  openStockDocumentPrint,
+} from '@/utils/stock-document-print'
 
 interface DetailItem {
   productId: string
@@ -174,7 +178,7 @@ interface DetailItem {
 
 interface MoreAction {
   name: string
-  key: 'copySummary' | 'createAnother' | 'viewRecords' | 'enableShare' | 'revokeShare'
+  key: 'copySummary' | 'createAnother' | 'viewRecords' | 'enableShare' | 'revokeShare' | 'printSettings'
 }
 
 const authStore = useAuthStore()
@@ -239,6 +243,7 @@ const moreActions = computed<MoreAction[]>(() => {
       name: shareToken.value ? '关闭链接分享' : '开启链接分享',
       key: shareToken.value ? 'revokeShare' : 'enableShare',
     })
+    actions.push({ name: '打印设置', key: 'printSettings' })
     actions.push({ name: '返回单据列表', key: 'viewRecords' })
   }
   return actions
@@ -616,6 +621,12 @@ async function exportAndOpenPdf() {
   printing.value = true
   try {
     const currentRecord = record.value
+    const printSettingsResult = await getStockPrintSettings(tenantId)
+    if (!printSettingsResult.settings) {
+      guideToStockPrintSettings()
+      return
+    }
+    const printSettings = printSettingsResult.settings
     const { documentCode, fileId } = await getStockDocumentMiniCode(
       tenantId,
       'stock-record',
@@ -665,6 +676,7 @@ async function exportAndOpenPdf() {
         title: typeLabel,
         documentCode,
         date: currentRecord.date || '',
+        paperFormat: printSettings.paperFormatByType[currentRecord.type],
         metaRows: [
           { label: '单号', value: currentRecord.recordId },
           { label: '日期', value: currentRecord.date || '未设置' },
@@ -693,7 +705,6 @@ async function exportAndOpenPdf() {
               ? '客户签收'
               : '调入仓库签收',
         ],
-        copies: 3,
       },
       fileId,
     )
@@ -727,6 +738,8 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
     void enableShare()
   } else if (key === 'revokeShare') {
     revokeShare()
+  } else if (key === 'printSettings') {
+    uni.navigateTo({ url: '/pages/stock/print-settings/index' })
   }
 }
 

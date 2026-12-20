@@ -132,10 +132,13 @@ onShareAppMessage(() => ({
 }))
 
 function createAnother() {
+  if (stockType.value === 'outbound') {
+    uni.redirectTo({ url: '/pages/stock/outbound/index' })
+    return
+  }
+
   uni.redirectTo({
-    url: stockType.value === 'outbound'
-      ? '/pages/stock/outbound/index'
-      : '/pages/stock/inbound/index',
+    url: `/pages/stock/inbound/index${recordId.value ? `?copyFrom=${encodeURIComponent(recordId.value)}` : ''}`,
   })
 }
 

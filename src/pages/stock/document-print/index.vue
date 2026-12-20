@@ -13,28 +13,66 @@
     <canvas
       canvas-id="stockDocumentPrintCanvas"
       class="print-canvas"
-      :width="PAGE_WIDTH"
-      :height="PAGE_HEIGHT"
+      :width="pageSize.width"
+      :height="pageSize.height"
+      :style="canvasStyle"
     />
   </view>
 </template>
 
 <script setup lang="ts">
 import { onLoad, onReady } from '@dcloudio/uni-app'
-import { ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { cloudService } from '@/services/CloudService'
 import { createImagePdf } from '@/utils/image-pdf'
+import type {
+  StockPrintPaperFormat,
+  StockPrintSettings,
+} from '@/services/stock'
 import type { StockDocumentPrintData } from '@/utils/stock-document-print'
 
-const PAGE_WIDTH = 1190
-const PAGE_HEIGHT = 1684
-const PAGE_MARGIN = 60
-const ROWS_PER_PAGE = 18
 const CANVAS_ID = 'stockDocumentPrintCanvas'
+const FORM_SIZE: PageSize = {
+  width: 1366,
+  height: 794,
+  widthMm: 241,
+  heightMm: 140,
+}
+const PX_PER_INCH = 144
+const MM_PER_INCH = 25.4
 
 interface PrintJob {
   document: StockDocumentPrintData
   miniCodeFileId: string
+}
+
+interface PageSize {
+  width: number
+  height: number
+  widthMm: number
+  heightMm: number
+}
+
+interface ReceiptItemLayout {
+  titleLines: string[]
+  detailLines: string[]
+}
+
+interface ReceiptLayout {
+  margin: number
+  qrSize: number
+  bodyFont: number
+  lineHeight: number
+  titleFont: number
+  titleLineHeight: number
+  titleLines: string[]
+  headerLines: string[]
+  metadataLines: string[]
+  items: ReceiptItemLayout[]
+  noteLines: string[]
+  signatureLines: string[]
+  headerHeight: number
+  height: number
 }
 
 interface PrintFileSystemManager {
@@ -50,10 +88,15 @@ interface PrintWechatRuntime {
 type GlobalWithWechat = typeof globalThis & { wx?: PrintWechatRuntime }
 
 const job = ref<PrintJob | null>(null)
+const pageSize = ref<PageSize>(FORM_SIZE)
 const loading = ref(true)
 const loadingMessage = ref('正在准备打印文件...')
 const errorMessage = ref('')
 let printStarted = false
+const canvasStyle = computed(() => ({
+  width: `${pageSize.value.width}px`,
+  height: `${pageSize.value.height}px`,
+}))
 
 onLoad((options) => {
   const key = typeof options?.key === 'string' ? options.key : ''
@@ -65,6 +108,7 @@ onLoad((options) => {
     return
   }
   job.value = stored
+  pageSize.value = getPageSize(stored.document)
 })
 
 onReady(() => {
@@ -83,14 +127,14 @@ function isPrintJob(value: unknown): value is PrintJob {
     typeof document.title === 'string' &&
     'documentCode' in document &&
     typeof document.documentCode === 'string' &&
+    'paperFormat' in document &&
+    isPaperFormat(document.paperFormat) &&
     'metaRows' in document &&
     Array.isArray(document.metaRows) &&
     'columns' in document &&
     Array.isArray(document.columns) &&
     'rows' in document &&
     Array.isArray(document.rows) &&
-    'copies' in document &&
-    typeof document.copies === 'number' &&
     typeof value.miniCodeFileId === 'string' &&
     value.miniCodeFileId.startsWith('cloud://')
   )
@@ -106,32 +150,15 @@ async function generateAndOpenPdf() {
     const miniCodeUrl = await cloudService.getTempFileURL(job.value.miniCodeFileId)
     if (!miniCodeUrl) throw new Error('获取小程序码图片失败')
     const miniCodePath = await getLocalImagePath(miniCodeUrl)
-    const chunks = splitRows(job.value.document.rows, ROWS_PER_PAGE)
-    const pageChunks = chunks.length ? chunks : [[]]
-    const totalPages = pageChunks.length * Math.max(1, job.value.document.copies)
+    await nextTick()
     const fileSystem = getWechatFileSystem()
-    const jpegPages: Uint8Array[] = []
-    let pageNumber = 0
-
-    for (let copyIndex = 0; copyIndex < Math.max(1, job.value.document.copies); copyIndex += 1) {
-      for (let chunkIndex = 0; chunkIndex < pageChunks.length; chunkIndex += 1) {
-        pageNumber += 1
-        loadingMessage.value = `正在生成 PDF（${pageNumber}/${totalPages}）...`
-        const imagePath = await renderPage({
-          document: job.value.document,
-          miniCodePath,
-          rows: pageChunks[chunkIndex],
-          copyIndex,
-          pageNumber,
-          totalPages,
-          isLastChunk: chunkIndex === pageChunks.length - 1,
-        })
-        jpegPages.push(new Uint8Array(fileSystem.readFileSync(imagePath)))
-      }
-    }
-
-    loadingMessage.value = '正在整理 PDF...'
-    const pdf = createImagePdf(jpegPages)
+    loadingMessage.value = '正在生成单页 PDF...'
+    const imagePath = await renderPage(job.value, miniCodePath)
+    const image = new Uint8Array(fileSystem.readFileSync(imagePath))
+    const pdf = createImagePdf(image, {
+      widthMm: pageSize.value.widthMm,
+      heightMm: pageSize.value.heightMm,
+    })
     const runtime = (globalThis as GlobalWithWechat).wx
     if (!runtime) throw new Error('当前微信环境不支持生成 PDF')
     const safeCode = job.value.document.documentCode.replace(/[^a-zA-Z0-9_-]/g, '_')
@@ -175,87 +202,128 @@ function getLocalImagePath(src: string): Promise<string> {
   })
 }
 
-function splitRows(rows: string[][], size: number) {
-  const chunks: string[][][] = []
-  for (let index = 0; index < rows.length; index += size) {
-    chunks.push(rows.slice(index, index + size))
+function isPaperFormat(value: unknown): value is StockPrintPaperFormat {
+  return value === 'form-241x140' || value === 'receipt-58' || value === 'receipt-88'
+}
+
+function getPageSize(document: StockDocumentPrintData): PageSize {
+  if (document.paperFormat === 'form-241x140') return FORM_SIZE
+  const widthMm = document.paperFormat === 'receipt-58' ? 58 : 88
+  const width = document.paperFormat === 'receipt-58' ? 329 : 499
+  const layout = createReceiptLayout(document, width)
+  return {
+    width,
+    height: layout.height,
+    widthMm,
+    heightMm: (layout.height * MM_PER_INCH) / PX_PER_INCH,
   }
-  return chunks
 }
 
-interface RenderPageOptions {
-  document: StockDocumentPrintData
-  miniCodePath: string
-  rows: string[][]
-  copyIndex: number
-  pageNumber: number
-  totalPages: number
-  isLastChunk: boolean
-}
-
-function renderPage(options: RenderPageOptions): Promise<string> {
+function renderPage(job: PrintJob, miniCodePath: string): Promise<string> {
   const context = uni.createCanvasContext(CANVAS_ID)
-  const { document } = options
+  const { document } = job
+  const { width, height } = pageSize.value
   context.setFillStyle('#ffffff')
-  context.fillRect(0, 0, PAGE_WIDTH, PAGE_HEIGHT)
+  context.fillRect(0, 0, width, height)
+  if (document.paperFormat === 'form-241x140') {
+    drawFormPage(context, document, miniCodePath)
+  } else {
+    drawReceiptPage(context, document, miniCodePath, width)
+  }
 
-  context.setFillStyle('#111827')
-  context.setTextAlign('left')
+  return new Promise((resolve, reject) => {
+    context.draw(false, () => {
+      uni.canvasToTempFilePath({
+        canvasId: CANVAS_ID,
+        width,
+        height,
+        destWidth: width,
+        destHeight: height,
+        fileType: 'jpg',
+        quality: 0.9,
+        success: (result) => resolve(result.tempFilePath),
+        fail: (error) => reject(new Error(error.errMsg || '导出 PDF 页面失败')),
+      })
+    })
+  })
+}
+
+function drawFormPage(
+  context: ReturnType<typeof uni.createCanvasContext>,
+  document: StockDocumentPrintData,
+  miniCodePath: string,
+) {
+  const width = pageSize.value.width
+  const height = pageSize.value.height
+  const margin = 32
+  const qrSize = 84
   context.setTextBaseline('middle')
-  context.setFontSize(42)
-  context.fillText(document.title, PAGE_MARGIN, 100, 820)
-  context.setFontSize(20)
-  context.setFillStyle('#4b5563')
-  context.fillText(`第 ${options.copyIndex + 1} 联`, PAGE_MARGIN, 156)
-
-  context.drawImage(options.miniCodePath, PAGE_WIDTH - PAGE_MARGIN - 190, 40, 190, 190)
-  context.setTextAlign('center')
-  context.setFontSize(17)
-  context.fillText('微信扫码查看单据', PAGE_WIDTH - PAGE_MARGIN - 95, 250, 220)
-  context.setFontSize(14)
-  context.fillText(document.documentCode, PAGE_WIDTH - PAGE_MARGIN - 95, 275, 220)
   context.setTextAlign('left')
-
-  let metaY = 220
-  context.setFontSize(21)
   context.setFillStyle('#111827')
-  document.metaRows.forEach((row) => {
+  context.setFontSize(28)
+  context.fillText(document.title, margin, 48, width - margin * 2 - qrSize - 20)
+  context.setFontSize(12)
+  context.setFillStyle('#4b5563')
+  context.fillText(`单号：${trimText(document.documentCode, 340, 12)}`, margin, 82, 360)
+  context.fillText(`日期：${document.date || '未设置'}`, margin, 102, 360)
+  context.drawImage(miniCodePath, width - margin - qrSize, margin, qrSize, qrSize)
+
+  const metadataTop = 132
+  const metadataWidth = (width - margin * 2) / 2
+  const metadataLines = Math.ceil(document.metaRows.length / 2)
+  document.metaRows.forEach((row, index) => {
+    const column = index % 2
+    const line = Math.floor(index / 2)
     const text = `${row.label}：${row.value || '未设置'}`
-    context.fillText(trimText(text, 820, 21), PAGE_MARGIN, metaY, 850)
-    metaY += 42
+    context.setFillStyle('#374151')
+    context.setFontSize(12)
+    context.fillText(
+      trimText(text, metadataWidth - 12, 12),
+      margin + column * metadataWidth,
+      metadataTop + line * 22,
+      metadataWidth - 12,
+    )
   })
 
-  const tableX = PAGE_MARGIN
-  const tableWidth = PAGE_WIDTH - PAGE_MARGIN * 2
-  const tableTop = Math.max(390, metaY + 28)
+  const tableX = margin
+  const tableWidth = width - margin * 2
+  const tableTop = metadataTop + metadataLines * 22 + 12
+  const footerBase = height - margin
+  const signatureY = footerBase - 8
+  const noteY = signatureY - 22
+  const tableBottom = (document.notes ? noteY : signatureY) - 14
+  const headerHeight = 26
+  const availableRowHeight = Math.max(1, tableBottom - tableTop - headerHeight)
+  const rowHeight = document.rows.length
+    ? Math.min(30, availableRowHeight / document.rows.length)
+    : 30
+  const fontSize = Math.max(4, Math.min(13, rowHeight * 0.52))
   const totalWeight = document.columns.reduce((total, column) => total + column.weight, 0)
   const columnWidths = document.columns.map(
     (column) => (tableWidth * column.weight) / totalWeight,
   )
-  const headerHeight = 48
-  const rowHeight = 48
+
   context.setFillStyle('#e5e7eb')
   context.fillRect(tableX, tableTop, tableWidth, headerHeight)
   context.setStrokeStyle('#9ca3af')
   context.setLineWidth(1)
   context.strokeRect(tableX, tableTop, tableWidth, headerHeight)
-
   let columnX = tableX
   document.columns.forEach((column, index) => {
+    const columnWidth = columnWidths[index]
     context.setFillStyle('#111827')
-    context.setFontSize(19)
+    context.setFontSize(11)
     context.setTextAlign('center')
-    context.fillText(column.label, columnX + columnWidths[index] / 2, tableTop + headerHeight / 2, columnWidths[index] - 8)
-    if (index > 0) {
-      context.beginPath()
-      context.moveTo(columnX, tableTop)
-      context.lineTo(columnX, tableTop + headerHeight + options.rows.length * rowHeight)
-      context.stroke()
-    }
-    columnX += columnWidths[index]
+    context.fillText(
+      trimText(column.label, columnWidth - 8, 11),
+      columnX + columnWidth / 2,
+      tableTop + headerHeight / 2,
+      columnWidth - 8,
+    )
+    columnX += columnWidth
   })
 
-  options.rows.forEach((row, rowIndex) => {
+  document.rows.forEach((row, rowIndex) => {
     const rowY = tableTop + headerHeight + rowIndex * rowHeight
     context.setFillStyle(rowIndex % 2 ? '#f9fafb' : '#ffffff')
     context.fillRect(tableX, rowY, tableWidth, rowHeight)
@@ -266,65 +334,202 @@ function renderPage(options: RenderPageOptions): Promise<string> {
       const cellWidth = columnWidths[columnIndex]
       const value = row[columnIndex] || ''
       context.setFillStyle('#1f2937')
-      context.setFontSize(18)
+      context.setFontSize(fontSize)
       context.setTextAlign(columnIndex === 0 ? 'left' : 'center')
       context.fillText(
-        trimText(value, cellWidth - 14, 18),
-        cellX + (columnIndex === 0 ? 8 : cellWidth / 2),
+        trimText(value, cellWidth - 10, fontSize),
+        cellX + (columnIndex === 0 ? 5 : cellWidth / 2),
         rowY + rowHeight / 2,
-        cellWidth - 14,
+        cellWidth - 10,
       )
-      if (columnIndex > 0) {
-        context.beginPath()
-        context.moveTo(cellX, rowY)
-        context.lineTo(cellX, rowY + rowHeight)
-        context.stroke()
-      }
       cellX += cellWidth
     })
   })
 
-  let footerY = tableTop + headerHeight + options.rows.length * rowHeight + 48
-  if (options.isLastChunk) {
-    if (document.notes) {
-      context.setTextAlign('left')
-      context.setFillStyle('#111827')
-      context.setFontSize(19)
-      context.fillText(`备注：${trimText(document.notes, tableWidth - 10, 19)}`, tableX, footerY, tableWidth)
-      footerY += 54
-    }
-    context.setFontSize(18)
-    context.setFillStyle('#374151')
-    const signatureWidth = tableWidth / Math.max(1, document.signatures.length)
-    document.signatures.forEach((signature, index) => {
-      context.fillText(
-        `${signature}：____________`,
-        tableX + index * signatureWidth,
-        Math.min(footerY + 36, PAGE_HEIGHT - 95),
-        signatureWidth - 10,
-      )
-    })
+  context.setFillStyle('#111827')
+  context.setTextAlign('left')
+  context.setFontSize(10)
+  if (document.notes) {
+    context.fillText(`备注：${trimText(document.notes, tableWidth - 8, 10)}`, tableX, noteY, tableWidth)
   }
-  context.setTextAlign('center')
-  context.setFontSize(16)
-  context.setFillStyle('#6b7280')
-  context.fillText(`${options.pageNumber} / ${options.totalPages}`, PAGE_WIDTH / 2, PAGE_HEIGHT - 35)
-
-  return new Promise((resolve, reject) => {
-    context.draw(false, () => {
-      uni.canvasToTempFilePath({
-        canvasId: CANVAS_ID,
-        width: PAGE_WIDTH,
-        height: PAGE_HEIGHT,
-        destWidth: PAGE_WIDTH,
-        destHeight: PAGE_HEIGHT,
-        fileType: 'jpg',
-        quality: 0.9,
-        success: (result) => resolve(result.tempFilePath),
-        fail: (error) => reject(new Error(error.errMsg || '导出 PDF 页面失败')),
-      })
-    })
+  const signatureWidth = tableWidth / Math.max(1, document.signatures.length)
+  document.signatures.forEach((signature, index) => {
+    context.setFillStyle('#374151')
+    context.setFontSize(10)
+    context.fillText(
+      `${signature}：________`,
+      tableX + index * signatureWidth,
+      signatureY,
+      signatureWidth - 8,
+    )
   })
+}
+
+function drawReceiptPage(
+  context: ReturnType<typeof uni.createCanvasContext>,
+  document: StockDocumentPrintData,
+  miniCodePath: string,
+  width: number,
+) {
+  const layout = createReceiptLayout(document, width)
+  const margin = layout.margin
+  const textWidth = width - margin * 2
+  let y = margin
+  context.setTextBaseline('top')
+  context.setTextAlign('left')
+  context.setFillStyle('#111827')
+
+  const qrX = width - margin - layout.qrSize
+  context.drawImage(miniCodePath, qrX, y, layout.qrSize, layout.qrSize)
+  context.setFontSize(layout.titleFont)
+  layout.titleLines.forEach((line) => {
+    context.fillText(line, margin, y, qrX - margin - 8)
+    y += layout.titleLineHeight
+  })
+  context.setFontSize(layout.bodyFont)
+  context.setFillStyle('#374151')
+  layout.headerLines.forEach((line) => {
+    context.fillText(line, margin, y, qrX - margin - 8)
+    y += layout.lineHeight
+  })
+  y = margin + layout.headerHeight + 6
+
+  context.setFillStyle('#111827')
+  layout.metadataLines.forEach((line) => {
+    context.setFontSize(layout.bodyFont)
+    context.fillText(line, margin, y, textWidth)
+    y += layout.lineHeight
+  })
+  y += 6
+  drawReceiptRule(context, margin, y, width - margin)
+  y += 8
+
+  layout.items.forEach((item) => {
+    context.setFillStyle('#111827')
+    context.setFontSize(layout.bodyFont + 2)
+    item.titleLines.forEach((line) => {
+      context.fillText(line, margin, y, textWidth)
+      y += layout.lineHeight
+    })
+    context.setFillStyle('#374151')
+    context.setFontSize(layout.bodyFont)
+    item.detailLines.forEach((line) => {
+      context.fillText(line, margin, y, textWidth)
+      y += layout.lineHeight
+    })
+    y += 4
+    drawReceiptRule(context, margin, y, width - margin)
+    y += 8
+  })
+
+  context.setFillStyle('#111827')
+  context.setFontSize(layout.bodyFont)
+  layout.noteLines.forEach((line) => {
+    context.fillText(line, margin, y, textWidth)
+    y += layout.lineHeight
+  })
+  layout.signatureLines.forEach((line) => {
+    context.fillText(line, margin, y, textWidth)
+    y += layout.lineHeight
+  })
+}
+
+function createReceiptLayout(
+  document: StockDocumentPrintData,
+  width: number,
+): ReceiptLayout {
+  const narrow = width < 400
+  const margin = narrow ? 16 : 22
+  const bodyFont = narrow ? 12 : 14
+  const lineHeight = bodyFont + 6
+  const titleFont = narrow ? 18 : 22
+  const titleLineHeight = titleFont + 5
+  const qrSize = narrow ? 64 : 78
+  const contentWidth = width - margin * 2
+  const titleWidthChars = Math.max(6, Math.floor((contentWidth - qrSize - 10) / titleFont))
+  const bodyWidthChars = Math.max(8, Math.floor(contentWidth / bodyFont))
+  const titleLines = wrapText(document.title, titleWidthChars)
+  const headerLines = [
+    ...wrapText(`单号：${document.documentCode}`, Math.max(6, Math.floor((contentWidth - qrSize - 10) / bodyFont))),
+    ...wrapText(`日期：${document.date || '未设置'}`, Math.max(6, Math.floor((contentWidth - qrSize - 10) / bodyFont))),
+  ]
+  const headerHeight = Math.max(
+    qrSize,
+    titleLines.length * titleLineHeight + headerLines.length * lineHeight,
+  ) + 8
+  const metadataLines = document.metaRows.flatMap((row) =>
+    wrapText(`${row.label}：${row.value || '未设置'}`, bodyWidthChars),
+  )
+  const items = document.rows.map((row, index) => {
+    const titleLines = wrapText(`${row[0] || index + 1}. ${row[1] || '商品'}`, bodyWidthChars)
+    const detailLines = document.columns.slice(2).flatMap((column, columnIndex) => {
+      const value = row[columnIndex + 2] || ''
+      return value ? wrapText(`${column.label}：${value}`, bodyWidthChars) : []
+    })
+    return { titleLines, detailLines }
+  })
+  const noteLines = document.notes
+    ? wrapText(`备注：${document.notes}`, bodyWidthChars)
+    : []
+  const signatureLines = document.signatures.flatMap((signature) =>
+    wrapText(`${signature}：____________`, bodyWidthChars),
+  )
+  const itemsHeight = items.reduce(
+    (total, item) =>
+      total +
+      (item.titleLines.length + item.detailLines.length) * lineHeight +
+      12,
+    0,
+  )
+  const contentHeight =
+    margin * 2 +
+    headerHeight +
+    14 +
+    metadataLines.length * lineHeight +
+    14 +
+    itemsHeight +
+    noteLines.length * lineHeight +
+    signatureLines.length * lineHeight
+
+  return {
+    margin,
+    qrSize,
+    bodyFont,
+    lineHeight,
+    titleFont,
+    titleLineHeight,
+    titleLines,
+    headerLines,
+    metadataLines,
+    items,
+    noteLines,
+    signatureLines,
+    headerHeight,
+    height: Math.ceil(contentHeight),
+  }
+}
+
+function drawReceiptRule(
+  context: ReturnType<typeof uni.createCanvasContext>,
+  left: number,
+  y: number,
+  right: number,
+) {
+  context.setStrokeStyle('#9ca3af')
+  context.setLineWidth(1)
+  context.beginPath()
+  context.moveTo(left, y)
+  context.lineTo(right, y)
+  context.stroke()
+}
+
+function wrapText(value: string, maxCharacters: number) {
+  const characters = Array.from(value)
+  const lines: string[] = []
+  for (let index = 0; index < characters.length; index += maxCharacters) {
+    lines.push(characters.slice(index, index + maxCharacters).join(''))
+  }
+  return lines.length ? lines : ['']
 }
 
 function trimText(value: string, width: number, fontSize: number) {
@@ -342,10 +547,10 @@ function trimText(value: string, width: number, fontSize: number) {
 
 .print-canvas {
   position: fixed;
-  left: -1500rpx;
+  left: -10000px;
   top: 0;
-  width: 1190rpx;
-  height: 1684rpx;
+  width: 1684px;
+  height: 1190px;
 }
 
 .loading-mask {

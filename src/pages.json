@@ -155,6 +155,19 @@
       }
     },
     {
+      "path": "pages/stock/print-settings/index",
+      "style": {
+        "navigationBarTitleText": "打印设置",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-loading": "/wxcomponents/vant/loading/index"
+        }
+      }
+    },
+    {
       "path": "pages/stock/inbound/index",
       "style": {
         "navigationBarTitleText": "新增入库",
@@ -344,6 +357,32 @@
         "backgroundColor": "#f5f6f8",
         "usingComponents": {
           "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
+      "path": "pages/profile/approval-settings/index",
+      "style": {
+        "navigationBarTitleText": "流程设置",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index",
+          "van-switch": "/wxcomponents/vant/switch/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/approvals/index",
+      "style": {
+        "navigationBarTitleText": "待审批",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-loading": "/wxcomponents/vant/loading/index"
         }
       }
     },

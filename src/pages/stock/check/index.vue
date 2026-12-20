@@ -20,11 +20,13 @@
       <text class="section-count">{{ totalCount }} 条</text>
     </view>
 
-    <view v-if="hasLoaded && activeCheck" class="active-card" hover-class="active-card--hover" @click="openCreate">
+    <view v-if="hasLoaded && activeCheck" class="active-card" hover-class="active-card--hover" @click="openActiveCheck">
       <view class="check-card-top">
         <view class="status-wrap">
           <view class="status-dot" />
-          <view class="status-tag status-active">盘点进行中</view>
+          <view class="status-tag" :class="activeCheck.approvalStatus === 'pending' ? 'status-pending' : 'status-active'">
+            {{ activeCheck.approvalStatus === 'pending' ? '待审批' : '盘点进行中' }}
+          </view>
         </view>
         <text class="check-time">{{ formatTimestamp(activeCheck.createdAt) }}</text>
       </view>
@@ -32,7 +34,9 @@
         <view class="check-icon active-icon">盘</view>
         <view class="check-copy">
           <text class="check-title">{{ activeCheck.mode === 'all' ? '全部盘点' : '部分盘点' }}</text>
-          <text class="check-subtitle">{{ activeCheck.warehouse }} · {{ activeCheck.itemCount }} 种商品</text>
+          <text class="check-subtitle">
+            {{ activeCheck.approvalStatus === 'pending' ? '实盘已提交，等待最终审批' : `${activeCheck.warehouse} · ${activeCheck.itemCount} 种商品` }}
+          </text>
         </view>
         <text class="check-arrow">›</text>
       </view>
@@ -238,6 +242,16 @@ function openCreate() {
   uni.navigateTo({ url: '/pages/stock/check/create/index' })
 }
 
+function openActiveCheck() {
+  const check = activeCheck.value
+  if (!check) return
+  if (check.approvalStatus === 'pending') {
+    openCheckDetail(check.checkId)
+    return
+  }
+  openCreate()
+}
+
 function openCheckDetail(checkId: string) {
   uni.navigateTo({
     url: `/pages/stock/check/detail/index?checkId=${encodeURIComponent(checkId)}`,
@@ -435,6 +449,11 @@ function formatTimestamp(timestamp: number) {
 .status-active {
   background: #fff4e6;
   color: #e67e22;
+}
+
+.status-pending {
+  background: #edf5ff;
+  color: #2563eb;
 }
 
 .status-completed {

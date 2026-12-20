@@ -62,6 +62,16 @@
       <text class="section-title">外设与说明</text>
     </view>
     <view class="menu-card">
+      <view class="menu-row" @click="openPrintSettings">
+        <view class="menu-icon blue">
+          <van-icon name="edit" size="21px" color="#1f2937" />
+        </view>
+        <text class="menu-title">打印设置</text>
+        <view class="menu-trailing">
+          <text class="menu-value">纸张、联次</text>
+          <van-icon name="arrow" size="16px" color="#a1a7b0" />
+        </view>
+      </view>
       <view class="menu-row" @click="showComingSoon('打印机设置')">
         <view class="menu-icon blue">
           <van-icon name="edit" size="21px" color="#1f2937" />
@@ -128,6 +138,10 @@ function openRoleSettings() {
 
 function openBasicData() {
   uni.navigateTo({ url: '/pages/profile/basic-data/index' })
+}
+
+function openPrintSettings() {
+  uni.navigateTo({ url: '/pages/stock/print-settings/index' })
 }
 
 function showComingSoon(title: string) {

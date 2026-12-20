@@ -5,8 +5,11 @@
     <template v-else-if="check">
       <view class="summary-card">
         <view class="summary-top">
-          <view class="status-tag" :class="`status-${check.status}`">
-            {{ statusLabel(check.status) }}
+          <view
+            class="status-tag"
+            :class="check.approvalStatus === 'pending' ? 'status-pending' : `status-${check.status}`"
+          >
+            {{ statusLabel(check.status, check.approvalStatus) }}
           </view>
           <text class="check-time">{{ formatTimestamp(check.completedAt || check.createdAt) }}</text>
         </view>
@@ -141,6 +144,7 @@
       <view class="print-button" :class="{ 'is-disabled': printing }" @click="printStockCheck">
         {{ printing ? '生成中...' : '打印 PDF' }}
       </view>
+      <view class="settings-button" @click="openPrintSettings">打印设置</view>
     </view>
   </view>
 </template>
@@ -152,12 +156,16 @@ import { useAuthStore } from '@/stores/auth'
 import {
   getStockCheck,
   getStockDocumentMiniCode,
+  getStockPrintSettings,
   getPublicStockDocument,
   type StockCheck,
   type StockCheckCount,
 } from '@/services/stock'
 import { cloudService } from '@/services/CloudService'
-import { openStockDocumentPrint } from '@/utils/stock-document-print'
+import {
+  guideToStockPrintSettings,
+  openStockDocumentPrint,
+} from '@/utils/stock-document-print'
 
 const authStore = useAuthStore()
 const loading = ref(true)
@@ -252,6 +260,12 @@ async function printStockCheck() {
   }
   printing.value = true
   try {
+    const printSettingsResult = await getStockPrintSettings(tenantId)
+    if (!printSettingsResult.settings) {
+      guideToStockPrintSettings()
+      return
+    }
+    const printSettings = printSettingsResult.settings
     const { documentCode, fileId } = await getStockDocumentMiniCode(
       tenantId,
       'stock-check',
@@ -277,13 +291,14 @@ async function printStockCheck() {
         title: '库存盘点单',
         documentCode,
         date: formatTimestamp(stockCheck.createdAt),
+        paperFormat: printSettings.paperFormatByType.stockCheck,
         metaRows: [
           { label: '单号', value: stockCheck.checkId },
           { label: '盘点日期', value: formatTimestamp(stockCheck.createdAt) },
           { label: '仓库', value: stockCheck.warehouse },
           { label: '盘点范围', value: stockCheck.mode === 'all' ? '全部商品' : '部分商品' },
           { label: '盘点人', value: stockCheck.createdByName || '未设置' },
-          { label: '状态', value: statusLabel(stockCheck.status) },
+          { label: '状态', value: statusLabel(stockCheck.status, stockCheck.approvalStatus) },
         ],
         columns: [
           { label: '序号', weight: 5 },
@@ -297,7 +312,6 @@ async function printStockCheck() {
         rows,
         notes: stockCheck.notes || '',
         signatures: ['盘点人', '复核人'],
-        copies: 1,
       },
       fileId,
     )
@@ -307,6 +321,10 @@ async function printStockCheck() {
   } finally {
     printing.value = false
   }
+}
+
+function openPrintSettings() {
+  uni.navigateTo({ url: '/pages/stock/print-settings/index' })
 }
 
 async function loadImageUrls(stockCheck: StockCheck) {
@@ -355,7 +373,11 @@ function previewImages(fileIds: string[], index: number) {
   if (current) uni.previewImage({ urls, current })
 }
 
-function statusLabel(status: StockCheck['status']) {
+function statusLabel(
+  status: StockCheck['status'],
+  approvalStatus?: StockCheck['approvalStatus'],
+) {
+  if (approvalStatus === 'pending') return '待审批'
   if (status === 'completed') return '已完成'
   if (status === 'cancelled') return '已取消'
   return '进行中'
@@ -439,6 +461,11 @@ function differenceLabel(difference: number) {
 .status-active {
   background: #fff4e6;
   color: #e67e22;
+}
+
+.status-pending {
+  background: #edf5ff;
+  color: #2563eb;
 }
 
 .check-time {
@@ -646,12 +673,15 @@ function differenceLabel(difference: number) {
   right: 0;
   bottom: 0;
   z-index: 20;
+  display: flex;
+  gap: 16rpx;
   padding: 16rpx 28rpx calc(16rpx + env(safe-area-inset-bottom));
   border-top: 1rpx solid #e9eaec;
   background: #ffffff;
 }
 
 .print-button {
+  flex: 1;
   height: 78rpx;
   border-radius: 12rpx;
   display: flex;
@@ -661,6 +691,18 @@ function differenceLabel(difference: number) {
   color: #ffffff;
   font-size: 26rpx;
   font-weight: 700;
+}
+
+.settings-button {
+  display: flex;
+  width: 180rpx;
+  height: 78rpx;
+  align-items: center;
+  justify-content: center;
+  border: 1rpx solid #dfe3e9;
+  border-radius: 12rpx;
+  color: #374151;
+  font-size: 24rpx;
 }
 
 .print-button.is-disabled {

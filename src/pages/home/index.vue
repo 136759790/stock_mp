@@ -33,45 +33,26 @@
         </view>
       </view>
 
-      <view class="summary-grid">
-        <view class="summary-card" @click="openInventory">
-          <view class="summary-top">
-            <text class="summary-label">商品种类</text>
-            <view class="mini-icon blue">
-              <van-icon name="apps-o" size="15px" color="#1684fc" />
-            </view>
-          </view>
+      <view class="summary-card" hover-class="summary-card--hover" @click="openInventory">
+        <view class="summary-metric">
+          <text class="summary-label">商品种类</text>
           <text class="summary-value">
             {{ loading ? '--' : itemCount }}
           </text>
-          <text class="summary-sub">SKU 统计</text>
         </view>
-
-        <view class="summary-card" @click="openInventory">
-          <view class="summary-top">
-            <text class="summary-label">库存总数</text>
-            <view class="mini-icon teal">
-              <van-icon name="box-o" size="15px" color="#0d9488" />
-            </view>
-          </view>
+        <view class="summary-divider" />
+        <view class="summary-metric">
+          <text class="summary-label">库存总数</text>
           <text class="summary-value">
             {{ loading ? '--' : totalQuantity }}
           </text>
-          <text class="summary-sub">在库件数</text>
         </view>
-
-        <view class="summary-card" :class="{ 'summary-card--alert': !loading && lowStockCount > 0 }"
-          @click="openInventory">
-          <view class="summary-top">
-            <text class="summary-label">低库存</text>
-            <view class="mini-icon warn">
-              <van-icon name="warn-o" size="15px" color="#e67e22" />
-            </view>
-          </view>
+        <view class="summary-divider" />
+        <view class="summary-metric">
+          <text class="summary-label">低库存</text>
           <text class="summary-value" :class="{ warning: !loading && lowStockCount > 0 }">
             {{ loading ? '--' : lowStockCount }}
           </text>
-          <text class="summary-sub">低于预警数量</text>
         </view>
       </view>
 
@@ -160,7 +141,7 @@
             <view class="todo-icon approve">
               <van-icon name="todo-list-o" size="20px" color="#1684fc" />
             </view>
-            <text class="todo-title">待办</text>
+            <text class="todo-title">待审批</text>
           </view>
           <text class="todo-count" :class="{ 'has-count': todoCount > 0 }">
             {{ todoCount }}
@@ -176,7 +157,7 @@ import { onShow } from '@dcloudio/uni-app'
 import UniIcons from '@dcloudio/uni-ui/lib/uni-icons/uni-icons.vue'
 import { computed, ref } from 'vue'
 import { listInventory } from '@/services/inventory'
-import { resolveStockScan } from '@/services/stock'
+import { listStockApprovalTasks, resolveStockScan } from '@/services/stock'
 import { useAuthStore } from '@/stores/auth'
 import type { InventoryItem } from '@/types/inventory'
 
@@ -187,7 +168,6 @@ const errorMessage = ref('')
 const authLoading = ref(false)
 const authError = ref('')
 
-// UI 占位数量（后续接入真实接口替换）
 const reminderCount = ref(0)
 const todoCount = ref(0)
 
@@ -234,6 +214,21 @@ async function enterHome() {
   }
 
   await loadSummary()
+  void loadTodoCount()
+}
+
+async function loadTodoCount() {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  try {
+    const result = await listStockApprovalTasks(tenantId)
+    todoCount.value = result.tasks.length
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '待审批数量加载失败',
+      icon: 'none',
+    })
+  }
 }
 
 async function loadSummary() {
@@ -374,7 +369,7 @@ function handleReminderClick() {
 }
 
 function handleTodoClick() {
-  // 后续接入待办列表跳转
+  uni.navigateTo({ url: '/pages/stock/approvals/index' })
 }
 </script>
 
@@ -433,64 +428,44 @@ function handleTodoClick() {
   white-space: nowrap;
 }
 
-/* 库存概况三联卡片 */
-.summary-grid {
-  display: flex;
-  gap: 18rpx;
-}
-
 .summary-card {
-  flex: 1;
-  padding: 22rpx 20rpx;
+  display: flex;
+  align-items: center;
+  padding: 28rpx 12rpx;
   border-radius: 20rpx;
   background: #ffffff;
   box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.04);
   border: 1rpx solid #edf0f5;
+}
+
+.summary-card--hover {
+  background: #f9fbff;
+}
+
+.summary-metric {
   display: flex;
+  flex: 1;
+  min-width: 0;
   flex-direction: column;
-}
-
-.summary-card--alert {
-  border-color: rgba(230, 126, 34, 0.28);
-  background: linear-gradient(180deg, #fffdf9 0%, #ffffff 100%);
-}
-
-.summary-top {
-  display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.summary-divider {
+  width: 1rpx;
+  height: 68rpx;
+  background: #edf0f5;
 }
 
 .summary-label {
   color: #6b7280;
-  font-size: 23rpx;
+  font-size: 22rpx;
   font-weight: 500;
-}
-
-.mini-icon {
-  width: 44rpx;
-  height: 44rpx;
-  border-radius: 12rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.mini-icon.blue {
-  background: #edf5ff;
-}
-
-.mini-icon.teal {
-  background: #e6f7f5;
-}
-
-.mini-icon.warn {
-  background: #fff4e6;
+  white-space: nowrap;
 }
 
 .summary-value {
-  margin-top: 16rpx;
-  font-size: 40rpx;
+  font-size: 36rpx;
   font-weight: 700;
   color: #111827;
   line-height: 1.15;
@@ -498,12 +473,6 @@ function handleTodoClick() {
 
 .summary-value.warning {
   color: #e67e22;
-}
-
-.summary-sub {
-  margin-top: 8rpx;
-  font-size: 20rpx;
-  color: #9ca3af;
 }
 
 /* 快捷操作：两列网格，扫码独占一行 */

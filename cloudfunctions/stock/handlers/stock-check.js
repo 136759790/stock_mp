@@ -74,6 +74,7 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
               legacyCounts: check.legacyCounts || [],
               notes: check.notes || "",
               evidenceFileIds: check.evidenceFileIds || [],
+              approvalStatus: check.approvalStatus || "",
               createdByName: check.createdByName || "",
               createdAt: check.createdAt || 0,
               completedAt: check.completedAt || 0,
@@ -129,6 +130,7 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
         selectedProductIds: true,
         createdByName: true,
         notes: true,
+        approvalStatus: true,
         createdAt: true,
         completedAt: true,
       })
@@ -141,6 +143,7 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
         warehouse: check.warehouse || "",
         itemCount: (check.selectedProductIds || []).length,
         notes: check.notes || "",
+        approvalStatus: check.approvalStatus || "",
         createdByName: check.createdByName || "",
         createdAt: check.createdAt,
         completedAt: check.completedAt || 0,
@@ -255,6 +258,9 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
     if (!activeCheck || activeCheck._id !== checkId) {
       return failure(404, "没有可暂存的进行中盘点");
     }
+    if (activeCheck.approvalStatus === "pending") {
+      return failure(409, "盘点已提交审批，不能继续修改");
+    }
     const normalized = await normalizeStockCheckCounts(activeCheck, counts);
     if (normalized.error) return failure(400, normalized.error);
 
@@ -276,10 +282,41 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
     if (!activeCheck || activeCheck._id !== checkId) {
       return failure(404, "没有可取消的进行中盘点");
     }
+    if (activeCheck.approvalStatus === "pending") {
+      return failure(409, "盘点已提交审批，请通过审批处理驳回或完成");
+    }
     await db.collection(CHECK_COLLECTION).doc(checkId).update({
       data: { status: "cancelled", updatedAt: Date.now(), completedAt: Date.now() },
     });
     return success({ check: null }, "盘点已取消，库存已解锁");
+  }
+
+  if (action === "prepareStockCheckApproval") {
+    const checkId = typeof data.checkId === "string" ? data.checkId.trim() : "";
+    const rawCounts = Array.isArray(data.counts) ? data.counts : [];
+    if (!checkId) return failure(400, "盘点编号无效");
+    const activeCheck = await getActiveStockCheck(tenantId, checkId);
+    if (!activeCheck || activeCheck._id !== checkId) {
+      return failure(404, "没有可提交审批的进行中盘点");
+    }
+    if (activeCheck.approvalStatus === "pending") {
+      return failure(409, "盘点已提交审批");
+    }
+
+    const normalized = await normalizeStockCheckCounts(activeCheck, rawCounts);
+    if (normalized.error) return failure(400, normalized.error);
+    const counts = normalized.counts;
+    const countKeys = new Set(
+      counts.map((count) => `${count.productId}::${count.skuId || ""}`),
+    );
+    for (const snapshot of activeCheck.items || []) {
+      for (const sku of snapshot.skus || []) {
+        if (!countKeys.has(`${snapshot.productId}::${sku.skuId || ""}`)) {
+          return failure(400, `请先盘点 ${snapshot.name} · ${sku.name}`);
+        }
+      }
+    }
+    return success({ counts }, "盘点数据校验通过");
   }
 
   if (action === "completeStockCheck") {
@@ -290,7 +327,31 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
     }
     const activeCheck = await getActiveStockCheck(tenantId, checkId);
     if (!activeCheck || activeCheck._id !== checkId) {
+      if (data.approvalTaskId) {
+        const completedResult = await db
+          .collection(CHECK_COLLECTION)
+          .where({
+            _id: checkId,
+            tenantId,
+            status: "completed",
+            approvalTaskId: data.approvalTaskId,
+          })
+          .limit(1)
+          .get();
+        if (completedResult.data[0]) {
+          return success(
+            { check: { checkId } },
+            "盘点已完成，库存已更新并解锁",
+          );
+        }
+      }
       return failure(404, "没有可完成的进行中盘点");
+    }
+    if (
+      activeCheck.approvalStatus === "pending" &&
+      !data.approvalTaskId
+    ) {
+      return failure(409, "盘点已提交审批，须由审批流程完成");
     }
 
     const normalized = await normalizeStockCheckCounts(activeCheck, rawCounts);
@@ -517,6 +578,13 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
         data: {
           status: "completed",
           counts,
+          ...(data.approvalTaskId
+            ? {
+                approvalStatus: "approved",
+                approvalCompletedAt: completedAt,
+                approvalTaskId: data.approvalTaskId,
+              }
+            : {}),
           completedAt,
           updatedAt: completedAt,
         },

@@ -786,7 +786,14 @@ async function applyStockCheck() {
     await persistDraft()
     const check = activeCheck.value
     if (!check) return
-    await completeStockCheck(tenantId, check.checkId, actualCounts.value)
+    const result = await completeStockCheck(tenantId, check.checkId, actualCounts.value)
+    if ('pendingApproval' in result && result.pendingApproval) {
+      uni.showToast({ title: '已提交审批，库存保持锁定', icon: 'success' })
+      setTimeout(() => {
+        uni.reLaunch({ url: '/pages/stock/approvals/index' })
+      }, 350)
+      return
+    }
     uni.showToast({ title: '盘点完成，库存已解锁', icon: 'success' })
     activeCheck.value = null
     actualCounts.value = []

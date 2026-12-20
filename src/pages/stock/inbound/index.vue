@@ -194,7 +194,12 @@
 import { computed, ref } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
-import { createInboundRecord, getStockCheckStatus, type InboundRecordItem } from '@/services/stock'
+import {
+  createInboundRecord,
+  getStockCheckStatus,
+  getStockRecord,
+  type InboundRecordItem,
+} from '@/services/stock'
 import { listStockContacts, listStockOptions } from '@/services/stock'
 import { listInventory } from '@/services/inventory'
 import { cloudService } from '@/services/CloudService'
@@ -238,7 +243,12 @@ onLoad((options) => {
   uni.$on(PRODUCTS_EVENT, handleProductsSelected)
   void loadDefaultOptions()
   const productId = typeof options?.productId === 'string' ? options.productId : ''
-  if (productId) void addProductFromDetail(productId)
+  const copyFrom = typeof options?.copyFrom === 'string' ? options.copyFrom : ''
+  if (copyFrom) {
+    void loadPreviousInboundItems(copyFrom)
+  } else if (productId) {
+    void addProductFromDetail(productId)
+  }
 })
 
 onUnload(() => {
@@ -301,6 +311,45 @@ function openProductSelect(focusProductId = '') {
 
 function handleProductsSelected(items: InboundRecordItem[]) {
   goods.value = items.map((item) => ({ ...item }))
+}
+
+async function loadPreviousInboundItems(recordId: string) {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  try {
+    const [recordResult, inventory] = await Promise.all([
+      getStockRecord(tenantId, recordId),
+      listInventory(tenantId),
+    ])
+    const previousRecord = recordResult.record
+    if (previousRecord.type !== 'inbound') {
+      throw new Error('原单不是入库单')
+    }
+
+    goods.value = previousRecord.items.map((item) => {
+      const currentProduct = inventory.find((product) => product._id === item.productId)
+      return {
+        productId: item.productId,
+        ...(item.skuId ? { skuId: item.skuId } : {}),
+        ...(item.skuName ? { skuName: item.skuName } : {}),
+        name: item.name,
+        code: item.code,
+        unit: item.unit,
+        quantity: item.quantity,
+        ...(currentProduct?.requiresExpiry || item.requiresExpiry
+          ? { requiresExpiry: true }
+          : {}),
+      }
+    })
+    if (!goods.value.length) {
+      uni.showToast({ title: '原单没有货物明细', icon: 'none' })
+    }
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '原单货物加载失败',
+      icon: 'none',
+    })
+  }
 }
 
 async function addProductFromDetail(productId: string) {
@@ -605,6 +654,17 @@ async function save() {
       imageFileIds: evidenceFileIds.value,
       notes: notes.value,
     })
+    if ('pendingApproval' in result && result.pendingApproval) {
+      uni.showToast({ title: '已提交审批，库存暂未更新', icon: 'success' })
+      setTimeout(() => {
+        uni.reLaunch({ url: '/pages/stock/approvals/index' })
+      }, 350)
+      return
+    }
+    if (!('record' in result)) {
+      uni.showToast({ title: '单据提交结果无效', icon: 'none' })
+      return
+    }
     const record = result.record as Record<string, unknown>
     const recordId = typeof record._id === 'string' ? record._id : ''
     const successParams = [

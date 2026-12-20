@@ -42,6 +42,27 @@ export interface StockTenantRole {
   fixed: boolean
 }
 
+export type StockApprovalDocumentType =
+  | 'inbound'
+  | 'outbound'
+  | 'transfer'
+  | 'stockCheck'
+
+export interface StockApprovalStage {
+  role: string
+  signMode: 'any' | 'all'
+}
+
+export interface StockApprovalFlow {
+  enabled: boolean
+  stages: StockApprovalStage[]
+}
+
+export type StockApprovalFlows = Record<
+  StockApprovalDocumentType,
+  StockApprovalFlow
+>
+
 export interface StockProductGroup {
   groupId: string
   name: string
@@ -62,6 +83,14 @@ export interface StockContact {
   name: string
   phone: string
   address: string
+}
+
+export type StockPrintPaperFormat = 'form-241x140' | 'receipt-58' | 'receipt-88'
+export type StockPrintDocumentType = 'inbound' | 'outbound' | 'transfer' | 'stockCheck'
+
+export interface StockPrintSettings {
+  paperFormatByType: Record<StockPrintDocumentType, StockPrintPaperFormat>
+  paperFormat?: StockPrintPaperFormat
 }
 
 export interface StockCheckSkuSnapshot {
@@ -105,6 +134,7 @@ export interface StockCheck {
   miniCodeFileId?: string
   mode: 'all' | 'partial'
   status: 'active' | 'completed' | 'cancelled'
+  approvalStatus?: 'pending' | 'approved' | 'rejected'
   source?: 'product-correction'
   warehouse: string
   selectedProductIds: string[]
@@ -122,6 +152,7 @@ export interface StockCheckListItem {
   checkId: string
   mode: 'all' | 'partial'
   status: 'active' | 'completed' | 'cancelled'
+  approvalStatus?: 'pending' | 'approved' | 'rejected'
   warehouse: string
   itemCount: number
   notes?: string
@@ -280,6 +311,78 @@ export function saveStockTenantRoles(
   return callStock('saveTenantRoles', { roles }, tenantId)
 }
 
+export function getStockApprovalFlows(
+  tenantId: string,
+): Promise<{ flows: StockApprovalFlows }> {
+  return callStock('getTenantApprovalFlows', {}, tenantId)
+}
+
+export function saveStockApprovalFlows(
+  tenantId: string,
+  flows: StockApprovalFlows,
+): Promise<{ flows: StockApprovalFlows }> {
+  return callStock('saveTenantApprovalFlows', { flows }, tenantId)
+}
+
+export interface StockApprovalTask {
+  taskId: string
+  type: StockApprovalDocumentType
+  typeLabel: string
+  title: string
+  payload: Record<string, unknown>
+  createdBy: string
+  createdByName: string
+  createdAt: number
+  currentStage: number
+  stageCount: number
+  roleLabel: string
+  signMode: 'any' | 'all'
+  approvedCount: number
+  requiredCount: number
+  lastError?: string
+}
+
+export interface StockApprovalSubmittedTask {
+  taskId: string
+  typeLabel: string
+  title: string
+  status: string
+  createdAt: number
+  currentStage: number
+  stageCount: number
+  lastError?: string
+}
+
+export interface StockApprovalSubmission {
+  taskId: string
+  status: 'pending'
+  pendingApproval: true
+}
+
+export function listStockApprovalTasks(
+  tenantId: string,
+): Promise<{
+  tasks: StockApprovalTask[]
+  submittedTasks: StockApprovalSubmittedTask[]
+}> {
+  return callStock('listStockApprovalTasks', {}, tenantId)
+}
+
+export function approveStockApprovalTask(
+  tenantId: string,
+  taskId: string,
+): Promise<{ taskId: string; status: string; currentStage?: number }> {
+  return callStock('approveStockApprovalTask', { taskId }, tenantId)
+}
+
+export function rejectStockApprovalTask(
+  tenantId: string,
+  taskId: string,
+  comment = '',
+): Promise<{ taskId: string; status: string }> {
+  return callStock('rejectStockApprovalTask', { taskId, comment }, tenantId)
+}
+
 export function createStockTenantInvite(
   tenantId: string,
 ): Promise<{ code: string; expiresAt: number }> {
@@ -427,7 +530,7 @@ export function completeStockCheck(
   tenantId: string,
   checkId: string,
   counts: StockCheckCount[],
-): Promise<{ check: null }> {
+): Promise<{ check: null } | StockApprovalSubmission> {
   return callStock('completeStockCheck', { checkId, counts }, tenantId)
 }
 
@@ -499,7 +602,7 @@ export function createInboundRecord(
     imageFileIds: string[]
     notes: string
   },
-): Promise<{ record: Record<string, unknown> }> {
+): Promise<{ record: Record<string, unknown> } | StockApprovalSubmission> {
   return callStock('createInboundRecord', record, tenantId)
 }
 
@@ -516,7 +619,7 @@ export function createOutboundRecord(
     imageFileIds: string[]
     notes: string
   },
-): Promise<{ record: Record<string, unknown> }> {
+): Promise<{ record: Record<string, unknown> } | StockApprovalSubmission> {
   return callStock('createOutboundRecord', record, tenantId)
 }
 
@@ -530,7 +633,7 @@ export function createStockTransferRecord(
     imageFileIds: string[]
     notes: string
   },
-): Promise<{ record: Record<string, unknown> }> {
+): Promise<{ record: Record<string, unknown> } | StockApprovalSubmission> {
   return callStock('createTransferRecord', record, tenantId)
 }
 
@@ -645,6 +748,19 @@ export function getStockDocumentMiniCode(
   documentId: string,
 ): Promise<{ documentCode: string; fileId: string }> {
   return callStock('getStockMiniCode', { kind, documentId }, tenantId)
+}
+
+export function getStockPrintSettings(
+  tenantId: string,
+): Promise<{ settings: StockPrintSettings | null }> {
+  return callStock('getStockPrintSettings', {}, tenantId)
+}
+
+export function saveStockPrintSettings(
+  tenantId: string,
+  settings: StockPrintSettings,
+): Promise<{ settings: StockPrintSettings }> {
+  return callStock('saveStockPrintSettings', { settings }, tenantId)
 }
 
 export function listStockTransferRecords(

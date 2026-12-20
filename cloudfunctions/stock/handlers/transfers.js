@@ -169,6 +169,21 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
   await ensureCollection(RECORD_COLLECTION);
   await ensureCollection(BATCH_COLLECTION);
   await ensureCollection(MOVEMENT_COLLECTION);
+  const approvalTaskId =
+    typeof data.approvalTaskId === "string" ? data.approvalTaskId.trim() : "";
+  if (approvalTaskId) {
+    const existingResult = await db
+      .collection(RECORD_COLLECTION)
+      .where({ tenantId, approvalTaskId })
+      .limit(1)
+      .get();
+    if (existingResult.data[0]) {
+      return success(
+        { record: existingResult.data[0] },
+        "调拨审批已完成",
+      );
+    }
+  }
   const [sourceResult, destinationResult] = await Promise.all([
     db
       .collection(WAREHOUSE_COLLECTION)
@@ -186,6 +201,14 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
   }
 
   const createdByName = await getCreatedByName(openid);
+  const recordCreatorOpenid =
+    typeof data.approvalSubmitterOpenid === "string"
+      ? data.approvalSubmitterOpenid
+      : openid;
+  const recordCreatorName =
+    recordCreatorOpenid === openid
+      ? createdByName
+      : await getCreatedByName(recordCreatorOpenid);
   const transaction = await db.startTransaction();
   try {
     const now = Date.now();
@@ -197,8 +220,8 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
       warehouse: sourceWarehouse,
       sourceWarehouse,
       destinationWarehouse,
-      recorder: createdByName,
-      recorderId: openid,
+      recorder: recordCreatorName,
+      recorderId: recordCreatorOpenid,
       items: normalizedItems,
       totalQuantity: normalizedItems.reduce(
         (total, entry) => total + entry.quantity,
@@ -208,8 +231,11 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
       notes,
       type: "transfer",
       status: "completed",
-      createdBy: openid,
-      createdByName,
+      ...(approvalTaskId
+        ? { approvalTaskId, approvalStatus: "approved" }
+        : {}),
+      createdBy: recordCreatorOpenid,
+      createdByName: recordCreatorName,
       createdAt: now,
       updatedAt: now,
     };

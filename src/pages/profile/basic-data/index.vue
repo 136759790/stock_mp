@@ -20,12 +20,32 @@
         <van-icon name="arrow" size="16px" color="#a1a7b0" />
       </view>
     </view>
+
+    <view class="section-heading">
+      <text class="section-title">业务流程</text>
+    </view>
+    <view class="menu-card">
+      <view class="menu-row" hover-class="menu-row--hover" @click="openApprovalSettings">
+        <view class="menu-icon">
+          <van-icon name="orders-o" size="22px" color="#1f2937" />
+        </view>
+        <view class="menu-copy">
+          <text class="menu-title">流程设置</text>
+          <text class="menu-description">配置入库、出库、调拨和盘点审批流程</text>
+        </view>
+        <van-icon name="arrow" size="16px" color="#a1a7b0" />
+      </view>
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
 function openProductGroups() {
   uni.navigateTo({ url: '/pages/product/category/index?mode=manage' })
+}
+
+function openApprovalSettings() {
+  uni.navigateTo({ url: '/pages/profile/approval-settings/index' })
 }
 </script>
 

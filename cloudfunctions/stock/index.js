@@ -53,6 +53,17 @@ exports.main = async (event = {}) => {
           event.tenantId || (event.data && event.data.tenantId),
           event.data || {},
         );
+      case "getTenantApprovalFlows":
+        return await tenantActions.getTenantApprovalFlows(
+          openid,
+          event.tenantId || (event.data && event.data.tenantId),
+        );
+      case "saveTenantApprovalFlows":
+        return await tenantActions.saveTenantApprovalFlows(
+          openid,
+          event.tenantId || (event.data && event.data.tenantId),
+          event.data || {},
+        );
       case "listInventory":
       case "listProductGroups":
       case "createProductGroup":
@@ -80,7 +91,12 @@ exports.main = async (event = {}) => {
       case "listTransferRecords":
       case "getStockRecord":
       case "getStockMiniCode":
+      case "getStockPrintSettings":
+      case "saveStockPrintSettings":
       case "getPublicStockDocument":
+      case "listStockApprovalTasks":
+      case "approveStockApprovalTask":
+      case "rejectStockApprovalTask":
       case "listProductStockMovements":
       case "resolveStockScan":
       case "getSharedStockRecord":

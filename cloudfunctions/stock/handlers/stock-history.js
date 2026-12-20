@@ -10,6 +10,7 @@ const {
   CHECK_COLLECTION,
   BATCH_COLLECTION,
   MOVEMENT_COLLECTION,
+  SETTING_COLLECTION,
   ensureCollection,
   getAllQueryData,
   success,
@@ -17,6 +18,8 @@ const {
   toStockRecord,
   makeStockDocumentCode
 } = require("../shared");
+
+const STOCK_MINIPROGRAM_APP_ID = "wx0237e111fe4b9779";
 
 async function handleStockHistoryAction({ action, event, openid, tenantId, member, data }) {
   if (action === "getPublicStockDocument") {
@@ -143,6 +146,7 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
         : makeStockDocumentCode(kind);
     const hasCachedCode =
       isCurrentCode &&
+      document.miniCodeAppId === STOCK_MINIPROGRAM_APP_ID &&
       typeof document.miniCodeFileId === "string" &&
       document.miniCodeFileId.startsWith("cloud://");
 
@@ -152,12 +156,14 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
         kind === "stock-check"
           ? "pages/stock/check/detail/index"
           : "pages/stock/record-detail/index";
-      const codeResult = await cloud.openapi.wxacode.getUnlimited({
+      const codeResult = await cloud.openapi({
+        appid: STOCK_MINIPROGRAM_APP_ID,
+      }).wxacode.getUnlimited({
         scene,
         page,
         width: 430,
-        checkPath: true,
-        envVersion: "release",
+        checkPath: false,
+        envVersion: "trial",
       });
       const uploadResult = await cloud.uploadFile({
         cloudPath: `st/stock-document-codes/${scene}.png`,
@@ -172,10 +178,52 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
           documentCode: scene,
           documentCodeVersion: 2,
           miniCodeFileId: fileId,
+          miniCodeAppId: STOCK_MINIPROGRAM_APP_ID,
         },
       });
     }
     return success({ documentCode: scene, fileId });
+  }
+
+  if (action === "getStockPrintSettings") {
+    await ensureCollection(SETTING_COLLECTION);
+    const result = await db
+      .collection(SETTING_COLLECTION)
+      .where({ openid, key: "stock-print" })
+      .limit(1)
+      .get();
+    return success({ settings: result.data[0]?.value || null });
+  }
+
+  if (action === "saveStockPrintSettings") {
+    const settings = normalizeStockPrintSettings(data.settings);
+    if (!settings) {
+      return failure(400, "打印设置无效");
+    }
+
+    await ensureCollection(SETTING_COLLECTION);
+    const collection = db.collection(SETTING_COLLECTION);
+    const result = await collection
+      .where({ openid, key: "stock-print" })
+      .limit(1)
+      .get();
+    const updatedAt = Date.now();
+    if (result.data[0]) {
+      await collection.doc(result.data[0]._id).update({
+        data: { value: settings, updatedAt },
+      });
+    } else {
+      await collection.add({
+        data: {
+          openid,
+          key: "stock-print",
+          value: settings,
+          createdAt: updatedAt,
+          updatedAt,
+        },
+      });
+    }
+    return success({ settings }, "打印设置已保存");
   }
 
   if (action === "createStockRecordShare" || action === "revokeStockRecordShare") {
@@ -421,6 +469,32 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
   }
 
   return null;
+}
+
+function normalizeStockPrintSettings(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const copyTypes = ["inbound", "outbound", "transfer", "stockCheck"];
+  const allowedPaperFormats = ["form-241x140", "receipt-58", "receipt-88"];
+  const incomingPaperFormats =
+    value.paperFormatByType &&
+    typeof value.paperFormatByType === "object" &&
+    !Array.isArray(value.paperFormatByType)
+      ? value.paperFormatByType
+      : {};
+  const legacyPaperFormat = allowedPaperFormats.includes(value.paperFormat)
+    ? value.paperFormat
+    : undefined;
+  const paperFormatByType = {};
+  for (const type of copyTypes) {
+    const paperFormat =
+      incomingPaperFormats[type] !== undefined
+        ? incomingPaperFormats[type]
+        : legacyPaperFormat;
+    if (!allowedPaperFormats.includes(paperFormat)) return null;
+    paperFormatByType[type] = paperFormat;
+  }
+
+  return { paperFormatByType };
 }
 
 module.exports = handleStockHistoryAction;
