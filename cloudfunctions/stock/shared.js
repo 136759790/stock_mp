@@ -28,7 +28,7 @@ const APPROVAL_COLLECTION = "st_approval_tasks";
 const SETTING_COLLECTION = "st_setting";
 const FIXED_STOCK_TYPES = {
   inbound: ["采购入库", "退货入库", "调拨入库", "盘点入库"],
-  outbound: ["销售出库", "采购退货", "调拨出库", "盘点出库"],
+  outbound: ["销售出库", "套餐出库", "采购退货", "调拨出库", "盘点出库"],
 };
 
 function getShanghaiDatePrefix(timestamp = Date.now()) {
@@ -904,7 +904,32 @@ function toStockRecord(record) {
     destinationWarehouse: record.destinationWarehouse || "",
     recorder: record.recorder || "",
     recorderId: record.recorderId || "",
+    ...(type === "outbound" && typeof record.trackingNumber === "string"
+      ? { trackingNumber: record.trackingNumber }
+      : {}),
     items: Array.isArray(record.items) ? record.items : [],
+    ...(Array.isArray(record.packages) && record.packages.length > 0
+      ? {
+          packages: record.packages
+            .filter(
+              (item) =>
+                item &&
+                typeof item.packageId === "string" &&
+                typeof item.packageName === "string" &&
+                Number.isSafeInteger(Number(item.quantity)) &&
+                Number(item.quantity) > 0,
+            )
+            .map((item) => ({
+              packageId: item.packageId,
+              packageCode:
+                typeof item.packageCode === "string" ? item.packageCode : "",
+              packageName: item.packageName,
+              groupName:
+                typeof item.groupName === "string" ? item.groupName : "",
+              quantity: Number(item.quantity),
+            })),
+        }
+      : {}),
     totalQuantity: Number(record.totalQuantity || 0),
     type,
     status: record.status || "completed",

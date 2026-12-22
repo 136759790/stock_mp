@@ -6,6 +6,7 @@ const {
   _,
   ITEM_COLLECTION,
   GROUP_COLLECTION,
+  SETTING_COLLECTION,
   BATCH_COLLECTION,
   createSkuId,
   isBarcodeTaken,
@@ -19,19 +20,55 @@ const {
   failure,
   getCreatedByName
 } = require("../shared");
+const { filterProductsForMember } = require("../product-visibility");
+
+function getGroupCategoryType(group) {
+  return group.categoryType === "package" ? "package" : "product";
+}
+
+function normalizeCustomFields(value) {
+  if (!Array.isArray(value)) {
+    return { error: "自定义字段格式无效" };
+  }
+  if (value.length > 3) {
+    return { error: "最多可设置 3 个自定义字段" };
+  }
+
+  const fields = [];
+  for (const field of value) {
+    if (!field || typeof field !== "object") {
+      return { error: "自定义字段信息无效" };
+    }
+    const key = typeof field.key === "string" ? field.key.trim() : "";
+    const fieldValue = typeof field.value === "string" ? field.value.trim() : "";
+    if (!key || !fieldValue) {
+      return { error: "自定义字段名称和值均不能为空" };
+    }
+    if (key.length > 40 || fieldValue.length > 200) {
+      return { error: "自定义字段名称最多 40 个字符，值最多 200 个字符" };
+    }
+    fields.push({ key, value: fieldValue });
+  }
+  return { fields };
+}
 
 async function handleProductAction({ action, event, openid, tenantId, member, data }) {
   if (action === "listInventory") {
-    const result = await db
-      .collection(ITEM_COLLECTION)
-      .where({ tenantId })
-      .orderBy("updatedAt", "desc")
-      .limit(100)
-      .get();
+    const inventory = await getAllQueryData(
+      db
+        .collection(ITEM_COLLECTION)
+        .where({ tenantId })
+        .orderBy("updatedAt", "desc"),
+    );
+    const items = inventory
+      .filter((item) => item.isDelisted !== true)
+      .slice(0, 100);
     const warehouse =
       typeof data.warehouse === "string" ? data.warehouse.trim() : "";
     if (!warehouse) {
-      return success({ items: result.data });
+      return success({
+        items: await filterProductsForMember(items, tenantId, member),
+      });
     }
 
     await ensureCollection(BATCH_COLLECTION);
@@ -60,33 +97,43 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       }
     }
     return success({
-      items: result.data.map((item) => ({
-        ...item,
-        quantity: quantitiesByProduct.get(item._id) || 0,
-        ...(Array.isArray(item.skus)
-          ? {
-              skus: item.skus.map((sku) => ({
-                ...sku,
-                quantity: quantitiesBySku.get(`${item._id}::${sku.skuId}`) || 0,
-              })),
-            }
-          : {}),
-      })),
+      items: await filterProductsForMember(
+        items.map((item) => ({
+          ...item,
+          quantity: quantitiesByProduct.get(item._id) || 0,
+          ...(Array.isArray(item.skus)
+            ? {
+                skus: item.skus.map((sku) => ({
+                  ...sku,
+                  quantity: quantitiesBySku.get(`${item._id}::${sku.skuId}`) || 0,
+                })),
+              }
+            : {}),
+        })),
+        tenantId,
+        member,
+      ),
     });
   }
 
   if (action === "listProductGroups") {
-    const result = await db
-      .collection(GROUP_COLLECTION)
-      .where({ tenantId })
-      .orderBy("name", "asc")
-      .limit(100)
-      .get();
+    const categoryType =
+      data.categoryType === "package" ? "package" : "product";
+    const result = await getAllQueryData(
+      db
+        .collection(GROUP_COLLECTION)
+        .where({ tenantId })
+        .orderBy("name", "asc"),
+    );
     return success({
-      groups: result.data.map((group) => ({
+      groups: result
+        .filter((group) => getGroupCategoryType(group) === categoryType)
+        .slice(0, 100)
+        .map((group) => ({
         groupId: group._id,
         name: group.name,
         parentId: group.parentId || "",
+        categoryType: getGroupCategoryType(group),
       })),
     });
   }
@@ -105,13 +152,72 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
     if (!result.data[0]) {
       return failure(404, "商品不存在");
     }
-    return success({ item: result.data[0] });
+    if (result.data[0].isDelisted === true) {
+      return failure(404, "商品不存在或已下架");
+    }
+    const [item] = await filterProductsForMember(
+      [result.data[0]],
+      tenantId,
+      member,
+    );
+    return success({ item });
+  }
+
+  if (action === "delistInventoryItem") {
+    const productId =
+      typeof data.productId === "string" ? data.productId.trim() : "";
+    if (!productId) return failure(400, "商品 ID 无效");
+    if (data.confirmed !== true) return failure(400, "请确认下架商品");
+
+    const transaction = await db.startTransaction();
+    try {
+      const itemResult = await transaction
+        .collection(ITEM_COLLECTION)
+        .where({ _id: productId, tenantId })
+        .limit(1)
+        .get();
+      const existing = itemResult.data[0];
+      if (!existing) {
+        await transaction.rollback();
+        return failure(404, "商品不存在");
+      }
+      if (existing.isDelisted === true) {
+        await transaction.rollback();
+        return success({ item: existing }, "商品已下架");
+      }
+
+      const delistedAt = Date.now();
+      await transaction.collection(ITEM_COLLECTION).doc(productId).update({
+        data: { isDelisted: true, delistedAt, updatedAt: delistedAt },
+      });
+      await transaction.commit();
+      return success(
+        {
+          item: {
+            ...existing,
+            isDelisted: true,
+            delistedAt,
+            updatedAt: delistedAt,
+          },
+        },
+        "商品已下架",
+      );
+    } catch (error) {
+      try {
+        await transaction.rollback();
+      } catch (rollbackError) {
+        console.error("商品下架事务回滚失败", rollbackError);
+      }
+      throw error;
+    }
   }
 
   if (action === "createProductGroup") {
     const name = typeof data.name === "string" ? data.name.trim() : "";
     const parentId =
       typeof data.parentId === "string" ? data.parentId.trim() : "";
+    const categoryType =
+      data.categoryType === "package" ? "package" : "product";
     if (!name || name.length > 40) {
       return failure(400, "分组名称长度须为 1 至 40 个字符");
     }
@@ -123,7 +229,11 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
         .limit(1)
         .get();
       const parent = parentResult.data[0];
-      if (!parent || parent.parentId) {
+      if (
+        !parent ||
+        parent.parentId ||
+        getGroupCategoryType(parent) !== categoryType
+      ) {
         return failure(400, "一级类别不存在");
       }
     }
@@ -135,6 +245,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       .get();
     const duplicate = groups.data.some(
       (group) =>
+        getGroupCategoryType(group) === categoryType &&
         (group.parentId || "") === parentId &&
         group.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
     );
@@ -147,13 +258,14 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       tenantId,
       name,
       parentId,
+      categoryType,
       createdBy: openid,
       createdByName,
       createdAt: Date.now(),
     };
     const result = await db.collection(GROUP_COLLECTION).add({ data: group });
     return success(
-      { group: { groupId: result._id, name, parentId } },
+      { group: { groupId: result._id, name, parentId, categoryType } },
       "分组创建成功",
     );
   }
@@ -161,6 +273,8 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
   if (action === "updateProductGroup") {
     const groupId = typeof data.groupId === "string" ? data.groupId.trim() : "";
     const name = typeof data.name === "string" ? data.name.trim() : "";
+    const categoryType =
+      data.categoryType === "package" ? "package" : "product";
     if (!groupId || !name || name.length > 40) {
       return failure(400, "分组 ID 或名称无效");
     }
@@ -171,7 +285,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       .limit(1)
       .get();
     const group = groupResult.data[0];
-    if (!group) {
+    if (!group || getGroupCategoryType(group) !== categoryType) {
       return failure(404, "商品分组不存在");
     }
 
@@ -184,6 +298,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
     const duplicate = groups.data.some(
       (candidate) =>
         candidate._id !== groupId &&
+        getGroupCategoryType(candidate) === categoryType &&
         (candidate.parentId || "") === parentId &&
         candidate.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
     );
@@ -197,19 +312,21 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       await transaction.collection(GROUP_COLLECTION).doc(groupId).update({
         data: { name, updatedAt: now },
       });
-      const productIds = await getProductIdsForGroup(
-        transaction.collection(ITEM_COLLECTION),
-        tenantId,
-        groupId,
-      );
-      for (const productId of productIds) {
-        await transaction.collection(ITEM_COLLECTION).doc(productId).update({
-          data: { groupName: name, updatedAt: now },
-        });
+      if (categoryType === "product") {
+        const productIds = await getProductIdsForGroup(
+          transaction.collection(ITEM_COLLECTION),
+          tenantId,
+          groupId,
+        );
+        for (const productId of productIds) {
+          await transaction.collection(ITEM_COLLECTION).doc(productId).update({
+            data: { groupName: name, updatedAt: now },
+          });
+        }
       }
       await transaction.commit();
       return success(
-        { group: { groupId, name, parentId } },
+        { group: { groupId, name, parentId, categoryType } },
         "商品分组已更新",
       );
     } catch (error) {
@@ -224,6 +341,8 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
 
   if (action === "deleteProductGroup") {
     const groupId = typeof data.groupId === "string" ? data.groupId.trim() : "";
+    const categoryType =
+      data.categoryType === "package" ? "package" : "product";
     if (!groupId) {
       return failure(400, "商品分组 ID 无效");
     }
@@ -233,26 +352,43 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       .where({ _id: groupId, tenantId })
       .limit(1)
       .get();
-    if (!groupResult.data[0]) {
+    const group = groupResult.data[0];
+    if (!group || getGroupCategoryType(group) !== categoryType) {
       return failure(404, "商品分组不存在");
     }
 
-    const [childrenResult, productIds] = await Promise.all([
-      db
-        .collection(GROUP_COLLECTION)
-        .where({ tenantId, parentId: groupId })
-        .count(),
-      getProductIdsForGroup(db.collection(ITEM_COLLECTION), tenantId, groupId),
-    ]);
+    const childrenResult = await db
+      .collection(GROUP_COLLECTION)
+      .where({ tenantId, parentId: groupId })
+      .count();
     const childCount = Number(childrenResult.total || 0);
-    const productCount = productIds.length;
-    if (childCount > 0 || productCount > 0) {
+    let productCount = 0;
+    let packageCount = 0;
+    if (categoryType === "product") {
+      const productIds = await getProductIdsForGroup(
+        db.collection(ITEM_COLLECTION),
+        tenantId,
+        groupId,
+      );
+      productCount = productIds.length;
+    } else {
+      const packageSettings = await db
+        .collection(SETTING_COLLECTION)
+        .where({ tenantId, key: "stock-package-template" })
+        .limit(100)
+        .get();
+      packageCount = packageSettings.data.filter(
+        (setting) => setting.value && setting.value.groupId === groupId,
+      ).length;
+    }
+    if (childCount > 0 || productCount > 0 || packageCount > 0) {
       const blockers = [];
       if (productCount > 0) blockers.push(`${productCount} 个商品正在引用`);
+      if (packageCount > 0) blockers.push(`${packageCount} 个套餐正在引用`);
       if (childCount > 0) blockers.push(`还有 ${childCount} 个子分组`);
       return failure(
         409,
-        `无法删除：${blockers.join("，")}。请先调整商品分组并处理子分组`,
+        `无法删除：${blockers.join("，")}。请先调整分类引用并处理子分组`,
       );
     }
 
@@ -267,6 +403,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
     }
 
     const stringFields = [
+      ["brand", 80, "品牌"],
       ["specification", 80, "规格"],
       ["location", 100, "存放位置"],
       ["notes", 500, "备注"],
@@ -282,6 +419,11 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       }
       itemFields[field] = value.trim();
     }
+    const customFieldResult = normalizeCustomFields(
+      data.customFields === undefined ? [] : data.customFields,
+    );
+    if (customFieldResult.error) return failure(400, customFieldResult.error);
+    itemFields.customFields = customFieldResult.fields;
     if (!itemFields.unit) {
       itemFields.unit = "件";
     }
@@ -524,6 +666,13 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
         if (skuPurchase.error) return failure(400, skuPurchase.error);
         const skuSale = parseOptionalPrice(rawSku.salePrice, `规格 ${skuName} 出库参考价`);
         if (skuSale.error) return failure(400, skuSale.error);
+        const skuCost = parseOptionalPrice(rawSku.costPrice, `规格 ${skuName} 成本价`);
+        if (skuCost.error) return failure(400, skuCost.error);
+        const skuRetail = parseOptionalPrice(
+          rawSku.suggestedRetailPrice,
+          `规格 ${skuName} 建议零售价`,
+        );
+        if (skuRetail.error) return failure(400, skuRetail.error);
 
         const resolvedPurchase = skuPurchase.provided
           ? skuPurchase.value
@@ -537,6 +686,10 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
           name: skuName,
           code: skuCode,
           barcode: skuBarcode,
+          ...(skuCost.provided ? { costPrice: skuCost.value } : {}),
+          ...(skuRetail.provided
+            ? { suggestedRetailPrice: skuRetail.value }
+            : {}),
           ...(resolvedPurchase !== undefined ? { purchasePrice: resolvedPurchase } : {}),
           ...(resolvedSale !== undefined ? { salePrice: resolvedSale } : {}),
           lowStockThreshold,
@@ -549,7 +702,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
     if (skus.length === 0) {
       skus.push({
         skuId: createSkuId(),
-        name: itemFields.specification || "默认",
+        name: itemFields.specification || "默认规格",
         code,
         barcode,
         ...(itemFields.purchasePrice !== undefined
@@ -604,6 +757,9 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
     if (!existing) {
       return failure(404, "商品不存在");
     }
+    if (existing.isDelisted === true) {
+      return failure(409, "商品已下架，无法编辑");
+    }
 
     const name = typeof data.name === "string" ? data.name.trim() : "";
     if (!name || name.length > 40) {
@@ -612,6 +768,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
 
     const itemFields = {};
     for (const [field, maxLength, label] of [
+      ["brand", 80, "品牌"],
       ["specification", 80, "规格"],
       ["location", 100, "存放位置"],
       ["notes", 500, "备注"],
@@ -625,6 +782,13 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       }
       itemFields[field] = value.trim();
     }
+    const customFieldResult = normalizeCustomFields(
+      data.customFields === undefined
+        ? Array.isArray(existing.customFields) ? existing.customFields : []
+        : data.customFields,
+    );
+    if (customFieldResult.error) return failure(400, customFieldResult.error);
+    itemFields.customFields = customFieldResult.fields;
     if (!itemFields.unit) itemFields.unit = "件";
     if (!itemFields.code) itemFields.code = existing.code || "";
 
@@ -680,13 +844,16 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
     }
 
     const prices = {};
+    const priceUpdates = {};
     for (const [field, label] of [
       ["purchasePrice", "入库参考价"],
       ["salePrice", "出库参考价"],
     ]) {
+      if (!Object.prototype.hasOwnProperty.call(data, field)) continue;
       const parsed = parseOptionalPrice(data[field], label);
       if (parsed.error) return failure(400, parsed.error);
       if (parsed.provided) prices[field] = parsed.value;
+      else priceUpdates[field] = _.remove();
     }
 
     let barcode =
@@ -822,23 +989,59 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       skuBarcodes.add(skuBarcode);
 
       const {
+        costPrice: _oldCostPrice,
+        suggestedRetailPrice: _oldSuggestedRetailPrice,
         purchasePrice: _oldPurchasePrice,
         salePrice: _oldSalePrice,
         highStockThreshold: _oldHighStockThreshold,
         ...oldSkuFields
       } = oldSku || {};
+      const skuCost = Object.prototype.hasOwnProperty.call(rawSku, "costPrice")
+        ? parseOptionalPrice(rawSku.costPrice, `规格 ${skuName} 成本价`)
+        : null;
+      if (skuCost && skuCost.error) return failure(400, skuCost.error);
+      const skuRetail = Object.prototype.hasOwnProperty.call(
+        rawSku,
+        "suggestedRetailPrice",
+      )
+        ? parseOptionalPrice(
+            rawSku.suggestedRetailPrice,
+            `规格 ${skuName} 建议零售价`,
+          )
+        : null;
+      if (skuRetail && skuRetail.error) return failure(400, skuRetail.error);
       nextSkus.push({
         ...oldSkuFields,
         skuId: oldSku ? oldSku.skuId : createSkuId(),
         name: skuName,
         code: skuCode,
         barcode: skuBarcode,
+        ...(skuCost
+          ? skuCost.provided
+            ? { costPrice: skuCost.value }
+            : {}
+          : oldSku?.costPrice !== undefined
+            ? { costPrice: oldSku.costPrice }
+            : {}),
+        ...(skuRetail
+          ? skuRetail.provided
+            ? { suggestedRetailPrice: skuRetail.value }
+            : {}
+          : oldSku?.suggestedRetailPrice !== undefined
+            ? { suggestedRetailPrice: oldSku.suggestedRetailPrice }
+            : {}),
         ...(prices.purchasePrice !== undefined
           ? { purchasePrice: prices.purchasePrice }
-          : {}),
+          : !Object.prototype.hasOwnProperty.call(data, "purchasePrice") &&
+              oldSku?.purchasePrice !== undefined
+            ? { purchasePrice: oldSku.purchasePrice }
+            : {}),
         ...(prices.salePrice !== undefined
           ? { salePrice: prices.salePrice }
-          : {}),
+          : !Object.prototype.hasOwnProperty.call(data, "salePrice") &&
+              oldSku?.salePrice !== undefined
+            ? { salePrice: oldSku.salePrice }
+            : {}),
         lowStockThreshold,
         ...(highStockThreshold !== undefined
           ? { highStockThreshold }
@@ -865,12 +1068,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       ...(highStockThreshold !== undefined
         ? { highStockThreshold }
         : { highStockThreshold: _.remove() }),
-      ...(prices.purchasePrice !== undefined
-        ? { purchasePrice: prices.purchasePrice }
-        : { purchasePrice: _.remove() }),
-      ...(prices.salePrice !== undefined
-        ? { salePrice: prices.salePrice }
-        : { salePrice: _.remove() }),
+      ...priceUpdates,
       ...(itemFields.parentUnit
         ? { unitConversionRate }
         : { unitConversionRate: _.remove() }),
@@ -911,6 +1109,9 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
     const existing = itemResult.data[0];
     if (!existing) {
       return failure(404, "商品不存在");
+    }
+    if (existing.isDelisted === true) {
+      return failure(409, "商品已下架，无法添加规格");
     }
 
     const existingSkus = Array.isArray(existing.skus) ? existing.skus : [];
@@ -965,12 +1166,23 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
     if (skuPurchase.error) return failure(400, skuPurchase.error);
     const skuSale = parseOptionalPrice(rawSku.salePrice, "出库参考价");
     if (skuSale.error) return failure(400, skuSale.error);
+    const skuCost = parseOptionalPrice(rawSku.costPrice, "成本价");
+    if (skuCost.error) return failure(400, skuCost.error);
+    const skuRetail = parseOptionalPrice(
+      rawSku.suggestedRetailPrice,
+      "建议零售价",
+    );
+    if (skuRetail.error) return failure(400, skuRetail.error);
 
     const newSku = {
       skuId: createSkuId(),
       name: skuName,
       code: skuCode,
       barcode: skuBarcode,
+      ...(skuCost.provided ? { costPrice: skuCost.value } : {}),
+      ...(skuRetail.provided
+        ? { suggestedRetailPrice: skuRetail.value }
+        : {}),
       ...(skuPurchase.provided
         ? { purchasePrice: skuPurchase.value }
         : existing.purchasePrice !== undefined
@@ -1019,6 +1231,9 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
     const existing = itemResult.data[0];
     if (!existing) {
       return failure(404, "商品不存在");
+    }
+    if (existing.isDelisted === true) {
+      return failure(409, "商品已下架，无法修改图片");
     }
 
     const updatedAt = Date.now();

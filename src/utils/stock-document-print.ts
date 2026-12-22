@@ -19,7 +19,7 @@ interface StockDocumentPrintJob {
 
 export function openStockDocumentPrint(
   document: StockDocumentPrintData,
-  miniCodeFileId: string,
+  miniCodeFileId = '',
 ) {
   const key = `stock-document-print-${Date.now()}-${Math.random().toString(36).slice(2)}`
   const job: StockDocumentPrintJob = { document, miniCodeFileId }

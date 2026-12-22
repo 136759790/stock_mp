@@ -6,12 +6,15 @@
       </view>
     </view>
 
-    <!-- 顶部：商品图片 Cell -->
+    <view class="section-header">
+      <text class="section-title">商品图片</text>
+      <text class="section-hint">选填</text>
+    </view>
+
     <view class="panel-card top-image-card">
       <view class="top-image-row">
         <view class="image-cell-left">
-          <text class="cell-main-title">商品图片</text>
-          <text class="cell-optional">选填</text>
+          <text class="cell-main-title">上传商品图片</text>
         </view>
         <view v-if="productImageTempUrl" class="image-preview-box">
           <image class="product-thumb" :src="productImageTempUrl" mode="aspectFill"
@@ -44,16 +47,6 @@
           @click="openCategorySelectPage" />
         <van-field label="商品编码" :border="true" :value="form.code" maxlength="64" placeholder="留空自动生成，如 SP001"
           @change="updateField('code', $event)" />
-        <van-field label="商品条码" :border="false" :value="form.barcode" maxlength="64"
-          :placeholder="skuDrafts.length ? '多规格请在下方分别设置条码' : '可扫码，留空自动生成'"
-          :disabled="skuDrafts.length > 0"
-          @change="updateField('barcode', $event)">
-          <template v-if="skuDrafts.length === 0" #button>
-            <view class="inline-pill" hover-class="inline-pill--hover" @click="scanBarcode">
-              <text>扫码</text>
-            </view>
-          </template>
-        </van-field>
       </van-cell-group>
       <view class="expiry-setting basic-expiry-setting">
         <view class="expiry-copy">
@@ -76,26 +69,22 @@
       </view>
     </view>
 
-    <view v-if="skuDrafts.length === 0" class="panel-card sku-empty-card" @click="addSkuDraft">
-      <view class="sku-empty-copy">
-        <text class="sku-empty-title">单规格商品（默认）</text>
-        <text class="sku-empty-desc">如需区分颜色、尺码、容量等，点此快速添加规格</text>
-      </view>
-      <van-icon name="plus" size="16px" color="#4b5563" />
-    </view>
-
-    <view v-else class="sku-draft-list">
+    <view class="sku-draft-list">
       <view v-for="(sku, index) in skuDrafts" :key="sku.localId" class="panel-card sku-draft-card">
         <view class="sku-draft-head">
           <text class="sku-draft-index">规格 {{ index + 1 }}</text>
-          <view v-if="!sku.skuId" class="sku-remove-btn" hover-class="sku-remove-btn--hover"
+          <view v-if="!sku.skuId && skuDrafts.length > 1" class="sku-remove-btn" hover-class="sku-remove-btn--hover"
             @click="removeSkuDraft(index)">
             <text>移除</text>
           </view>
         </view>
         <van-cell-group :border="false">
           <van-field label="规格名称" required :border="true" :value="sku.name" maxlength="40"
-            placeholder="例如：红色 / L、500ml" @change="updateSkuField(index, 'name', $event)" />
+            placeholder="例如：默认规格、红色 / L、500ml" @change="updateSkuField(index, 'name', $event)" />
+          <van-field label="成本价" type="digit" :border="true" :value="sku.costPrice" maxlength="12"
+            placeholder="选填，最多两位小数" @change="updateSkuField(index, 'costPrice', $event)" />
+          <van-field label="建议零售价" type="digit" :border="true" :value="sku.suggestedRetailPrice" maxlength="12"
+            placeholder="选填，最多两位小数" @change="updateSkuField(index, 'suggestedRetailPrice', $event)" />
           <van-field label="规格条码" :border="true" :value="sku.barcode" maxlength="64"
             placeholder="可扫码，留空自动生成" @change="updateSkuField(index, 'barcode', $event)">
             <template #button>
@@ -119,17 +108,13 @@
       <view class="auxiliary-header" hover-class="auxiliary-header--hover" @click="toggleAuxiliary">
         <view class="auxiliary-copy">
           <text class="auxiliary-title">辅助信息</text>
-          <text class="auxiliary-description">参考价、库存预警、单位换算、规格与位置</text>
+          <text class="auxiliary-description">库存预警、单位换算、品牌与位置</text>
         </view>
         <van-icon :name="showAuxiliary ? 'arrow-down' : 'arrow'" size="16px" color="#9ca3af" />
       </view>
 
       <view v-if="showAuxiliary" class="auxiliary-body">
         <van-cell-group :border="false">
-          <van-field label="入库参考价" type="number" :border="true" :value="form.purchasePrice" maxlength="12"
-            placeholder="请输入入库参考价（选填）" @change="updateField('purchasePrice', $event)" />
-          <van-field label="出库参考价" type="number" :border="true" :value="form.salePrice" maxlength="12"
-            placeholder="请输入出库参考价（选填）" @change="updateField('salePrice', $event)" />
           <van-field label="最低预警" type="number" :border="true" :value="form.lowStockThreshold" maxlength="9"
             placeholder="默认 5" @change="updateField('lowStockThreshold', $event)" />
           <van-field label="最高预警" type="number" :border="true" :value="form.highStockThreshold" maxlength="9"
@@ -140,12 +125,34 @@
           <van-field v-if="form.parentUnit" label="换算比率" type="digit" :border="true"
             :value="form.unitConversionRate" maxlength="12" placeholder="例如：1 当前单位 = ? 父级单位"
             @change="updateField('unitConversionRate', $event)" />
-          <van-field label="规格" :border="true" :value="form.specification" maxlength="80"
-            placeholder="例如：500ml / 箱" @change="updateField('specification', $event)" />
+          <van-field label="品牌" :border="true" :value="form.brand" maxlength="80"
+            placeholder="请输入品牌（选填）" @change="updateField('brand', $event)" />
           <van-field label="存放位置" :border="false" :value="form.location" maxlength="100"
             placeholder="例如：A区-01货架" @change="updateField('location', $event)" />
         </van-cell-group>
       </view>
+    </view>
+
+    <view class="section-header">
+      <text class="section-title">自定义字段</text>
+      <view v-if="customFields.length < 3" class="sku-add-btn" hover-class="sku-add-btn--hover"
+        @click="addCustomField">
+        <text>＋ 添加字段</text>
+      </view>
+    </view>
+    <view v-if="customFields.length" class="panel-card custom-fields-card">
+      <view v-for="(field, index) in customFields" :key="index" class="custom-field-row">
+        <view class="custom-field-inputs">
+          <van-field label="名称" :border="true" :value="field.key" maxlength="40"
+            placeholder="例如：颜色、型号" @change="updateCustomField(index, 'key', $event)" />
+          <van-field label="内容" :border="false" :value="field.value" maxlength="200"
+            placeholder="请输入字段内容" @change="updateCustomField(index, 'value', $event)" />
+        </view>
+        <view class="custom-field-remove" hover-class="sku-remove-btn--hover" @click="removeCustomField(index)">
+          <text>移除</text>
+        </view>
+      </view>
+      <text class="custom-field-hint">最多添加 3 项，每项需填写名称和值</text>
     </view>
 
     <!-- 错误提示 -->
@@ -249,12 +256,11 @@ import type { InventoryItemInput, InventoryItemUpdateInput } from '@/types/inven
 
 interface ProductForm extends Omit<
   InventoryItemInput,
-  'price' | 'purchasePrice' | 'salePrice' | 'lowStockThreshold' | 'highStockThreshold' | 'unitConversionRate'
+  'barcode' | 'price' | 'purchasePrice' | 'salePrice' | 'lowStockThreshold' | 'highStockThreshold' | 'unitConversionRate'
 > {
   name: string
-  barcode: string
   code: string
-  specification: string
+  brand: string
   location: string
   notes: string
   requiresExpiry: boolean
@@ -262,25 +268,20 @@ interface ProductForm extends Omit<
   unit: string
   lowStockThreshold: string
   highStockThreshold: string
-  purchasePrice: string
-  salePrice: string
   parentUnit: string
   unitConversionRate: string
 }
 
 type ProductTextField =
   | 'name'
-  | 'barcode'
   | 'code'
-  | 'specification'
+  | 'brand'
   | 'location'
   | 'notes'
   | 'price'
   | 'unit'
   | 'lowStockThreshold'
   | 'highStockThreshold'
-  | 'purchasePrice'
-  | 'salePrice'
   | 'unitConversionRate'
 
 interface CategorySelectPayload {
@@ -296,10 +297,9 @@ const presetUnits = ['件', '个', '箱', '盒', '瓶', '袋', 'kg', 'L']
 const authStore = useAuthStore()
 const form = reactive<ProductForm>({
   name: '',
-  barcode: '',
   code: '',
   groupId: '',
-  specification: '',
+  brand: '',
   location: '',
   notes: '',
   requiresExpiry: false,
@@ -307,8 +307,6 @@ const form = reactive<ProductForm>({
   unit: '件',
   lowStockThreshold: '1',
   highStockThreshold: '9999',
-  purchasePrice: '',
-  salePrice: '',
   parentUnit: '',
   unitConversionRate: '',
 })
@@ -329,6 +327,7 @@ const customUnitInput = ref('件')
 const showAuxiliary = ref(false)
 const showParentUnitPopup = ref(false)
 const customParentUnitInput = ref('')
+const customFields = ref<Array<{ key: string; value: string }>>([])
 
 interface SkuDraft {
   localId: number
@@ -336,9 +335,20 @@ interface SkuDraft {
   name: string
   barcode: string
   code: string
+  costPrice: string
+  suggestedRetailPrice: string
 }
 let nextSkuLocalId = 1
-const skuDrafts = ref<SkuDraft[]>([])
+const skuDrafts = ref<SkuDraft[]>([
+  {
+    localId: nextSkuLocalId++,
+    name: '默认规格',
+    barcode: '',
+    code: '',
+    costPrice: '',
+    suggestedRetailPrice: '',
+  },
+])
 const productId = ref('')
 const productLoading = ref(false)
 const imageChanged = ref(false)
@@ -374,6 +384,15 @@ const categoryDisplayText = computed(() => {
 onLoad((options) => {
   if (!authStore.isAuthenticated || !authStore.currentTenant) {
     uni.switchTab({ url: '/pages/home/index' })
+    return
+  }
+  if (authStore.currentTenant.role !== 'admin') {
+    uni.showToast({ title: '仅管理员可以创建或编辑商品', icon: 'none' })
+    setTimeout(() => {
+      uni.navigateBack({
+        fail: () => uni.switchTab({ url: '/pages/product/index' }),
+      })
+    }, 350)
     return
   }
   productId.value =
@@ -422,10 +441,9 @@ async function loadProduct() {
   try {
     const item = await getInventoryItem(tenantId, productId.value)
     form.name = item.name || ''
-    form.barcode = item.barcode || ''
     form.code = item.code || ''
     form.groupId = item.groupId || ''
-    form.specification = item.specification || ''
+    form.brand = item.brand || item.specification || ''
     form.location = item.location || ''
     form.notes = item.notes || ''
     form.requiresExpiry = item.requiresExpiry === true
@@ -434,12 +452,13 @@ async function loadProduct() {
     form.lowStockThreshold = String(item.lowStockThreshold ?? 1)
     form.highStockThreshold =
       item.highStockThreshold === undefined ? '' : String(item.highStockThreshold)
-    form.purchasePrice =
-      item.purchasePrice === undefined ? '' : String(item.purchasePrice)
-    form.salePrice = item.salePrice === undefined ? '' : String(item.salePrice)
     form.parentUnit = item.parentUnit || ''
     form.unitConversionRate =
       item.unitConversionRate === undefined ? '' : String(item.unitConversionRate)
+    customFields.value = (item.customFields || []).map((field) => ({
+      key: field.key,
+      value: field.value,
+    }))
 
     const selectedGroup = groups.value.find((group) => group.groupId === item.groupId)
     const parentGroup = selectedGroup?.parentId
@@ -458,7 +477,20 @@ async function loadProduct() {
       name: sku.name || '',
       barcode: sku.barcode || '',
       code: sku.code || '',
+      costPrice: sku.costPrice === undefined ? '' : String(sku.costPrice),
+      suggestedRetailPrice:
+        sku.suggestedRetailPrice === undefined ? '' : String(sku.suggestedRetailPrice),
     }))
+    if (skuDrafts.value.length === 0) {
+      skuDrafts.value = [{
+        localId: nextSkuLocalId++,
+        name: '默认规格',
+        barcode: '',
+        code: '',
+        costPrice: '',
+        suggestedRetailPrice: '',
+      }]
+    }
     if (item.imageFileId) {
       productImageTempUrl.value = await cloudService.getTempFileURL(item.imageFileId)
     } else {
@@ -558,21 +590,6 @@ function confirmParentUnit() {
   showParentUnitPopup.value = false
 }
 
-function scanBarcode() {
-  uni.scanCode({
-    onlyFromCamera: false,
-    scanType: ['barCode', 'qrCode'],
-    success(result) {
-      form.barcode = result.result.trim()
-    },
-    fail(result) {
-      if (!result.errMsg?.includes('cancel')) {
-        uni.showToast({ title: '扫码失败，请重试', icon: 'none' })
-      }
-    },
-  })
-}
-
 function addSkuDraft() {
   if (skuDrafts.value.length >= 50) {
     uni.showToast({ title: '最多添加 50 个规格', icon: 'none' })
@@ -583,22 +600,45 @@ function addSkuDraft() {
     name: '',
     barcode: '',
     code: '',
+    costPrice: '',
+    suggestedRetailPrice: '',
   })
 }
 
 function removeSkuDraft(index: number) {
+  if (skuDrafts.value.length <= 1) return
   skuDrafts.value.splice(index, 1)
 }
 
 function updateSkuField(
   index: number,
-  field: 'name' | 'barcode' | 'code',
+  field: 'name' | 'barcode' | 'code' | 'costPrice' | 'suggestedRetailPrice',
   event: { detail?: string | { value?: string } },
 ) {
   const target = skuDrafts.value[index]
   if (!target) return
   const value = typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
   target[field] = value
+}
+
+function addCustomField() {
+  if (customFields.value.length >= 3) return
+  customFields.value.push({ key: '', value: '' })
+}
+
+function removeCustomField(index: number) {
+  customFields.value.splice(index, 1)
+}
+
+function updateCustomField(
+  index: number,
+  field: 'key' | 'value',
+  event: { detail?: string | { value?: string } },
+) {
+  const target = customFields.value[index]
+  if (!target) return
+  target[field] =
+    typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
 }
 
 function scanSkuBarcode(index: number) {
@@ -661,25 +701,6 @@ async function submit() {
     formError.value = '请输入 1 至 40 个字符的商品名称'
     return
   }
-  let purchasePrice: number | undefined
-  let salePrice: number | undefined
-  for (const [field, text, label] of [
-    ['purchasePrice', form.purchasePrice.trim(), '入库参考价'],
-    ['salePrice', form.salePrice.trim(), '出库参考价'],
-  ] as const) {
-    if (!text) continue
-    if (!/^\d+(?:\.\d{1,2})?$/.test(text)) {
-      formError.value = `${label}最多保留两位小数`
-      return
-    }
-    const value = Number(text)
-    if (!Number.isFinite(value) || value < 0 || value > 999999999.99) {
-      formError.value = `请输入有效的${label}`
-      return
-    }
-    if (field === 'purchasePrice') purchasePrice = value
-    if (field === 'salePrice') salePrice = value
-  }
   const unit = form.unit.trim() || '件'
   if (unit.length > 20) {
     formError.value = '计量单位最多可输入 20 个字符'
@@ -735,6 +756,8 @@ async function submit() {
     name: string
     barcode?: string
     code?: string
+    costPrice: number | null
+    suggestedRetailPrice: number | null
   }[] = []
   if (skuDrafts.value.length > 0) {
     const seenNames = new Set<string>()
@@ -751,13 +774,51 @@ async function submit() {
         return
       }
       seenNames.add(key)
+      const skuPrices: { costPrice: number | null; suggestedRetailPrice: number | null } = {
+        costPrice: null,
+        suggestedRetailPrice: null,
+      }
+      for (const [field, label] of [
+        ['costPrice', '成本价'],
+        ['suggestedRetailPrice', '建议零售价'],
+      ] as const) {
+        const priceText = draft[field].trim()
+        if (!priceText) continue
+        if (!/^\d+(?:\.\d{1,2})?$/.test(priceText)) {
+          formError.value = `第 ${i + 1} 个规格的${label}最多保留两位小数`
+          return
+        }
+        const value = Number(priceText)
+        if (!Number.isFinite(value) || value < 0 || value > 999999999.99) {
+          formError.value = `请输入有效的第 ${i + 1} 个规格${label}`
+          return
+        }
+        skuPrices[field] = value
+      }
       normalizedSkus.push({
         ...(draft.skuId ? { skuId: draft.skuId } : {}),
         name: skuName,
         ...(draft.barcode.trim() ? { barcode: draft.barcode.trim() } : {}),
         ...(draft.code.trim() ? { code: draft.code.trim() } : {}),
+        ...skuPrices,
       })
     }
+  }
+
+  const normalizedCustomFields: Array<{ key: string; value: string }> = []
+  for (let index = 0; index < customFields.value.length; index += 1) {
+    const key = customFields.value[index].key.trim()
+    const value = customFields.value[index].value.trim()
+    if (!key && !value) continue
+    if (!key || !value) {
+      formError.value = `请完整填写第 ${index + 1} 个自定义字段的名称和值`
+      return
+    }
+    if (key.length > 40 || value.length > 200) {
+      formError.value = '自定义字段名称最多 40 个字符，值最多 200 个字符'
+      return
+    }
+    normalizedCustomFields.push({ key, value })
   }
 
   saving.value = true
@@ -769,8 +830,6 @@ async function submit() {
       code: _codeInput,
       lowStockThreshold: _thresholdInput,
       highStockThreshold: _highThresholdInput,
-      purchasePrice: _purchasePriceInput,
-      salePrice: _salePriceInput,
       parentUnit: _parentUnitInput,
       unitConversionRate: _unitConversionRateInput,
       ...itemFields
@@ -778,21 +837,23 @@ async function submit() {
     const itemInput: InventoryItemUpdateInput = {
       ...itemFields,
       name,
-      barcode: form.barcode.trim(),
+      barcode:
+        isEdit.value && skuDrafts.value.length === 1
+          ? skuDrafts.value[0].barcode.trim()
+          : '',
       code: form.code.trim(),
       groupId: selectedGroupId.value || selectedPrimaryCategoryId.value || undefined,
-      specification: form.specification.trim(),
+      brand: form.brand.trim(),
       location: form.location.trim(),
       notes: form.notes.trim(),
       requiresExpiry: form.requiresExpiry,
       lowStockThreshold,
       highStockThreshold: highStockThreshold ?? '',
-      ...(purchasePrice !== undefined ? { purchasePrice } : {}),
-      ...(salePrice !== undefined ? { salePrice } : {}),
       parentUnit: form.parentUnit.trim(),
       ...(unitConversionRate !== undefined ? { unitConversionRate } : {}),
       unit,
       ...(normalizedSkus.length > 0 ? { skus: normalizedSkus } : {}),
+      customFields: normalizedCustomFields,
     }
     let savedItem
     if (isEdit.value) {
@@ -1445,5 +1506,35 @@ function getErrorMessage(error: unknown): string {
 
 .sheet-confirm--hover {
   opacity: 0.9;
+}
+
+.custom-fields-card {
+  padding: 8rpx 0 18rpx;
+}
+
+.custom-field-row {
+  display: flex;
+  align-items: center;
+  padding-right: 22rpx;
+  border-bottom: 1rpx solid #f2f3f5;
+}
+
+.custom-field-inputs {
+  flex: 1;
+  min-width: 0;
+}
+
+.custom-field-remove {
+  padding: 12rpx;
+  color: #dc2626;
+  font-size: 23rpx;
+  flex-shrink: 0;
+}
+
+.custom-field-hint {
+  display: block;
+  padding: 18rpx 26rpx 0;
+  color: #8c959f;
+  font-size: 21rpx;
 }
 </style>

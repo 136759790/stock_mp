@@ -3,13 +3,13 @@
     <!-- 顶部搜索栏 -->
     <view class="top-bar">
       <van-search :value="keyword" shape="round" background="#ffffff"
-        :placeholder="isManagementMode ? '搜索商品分组' : '搜索一级或二级分类'"
+        :placeholder="isManagementMode ? `搜索${categoryLabel}分组` : `搜索一级或二级${categoryLabel}`"
         @change="handleSearchChange" @clear="handleSearchClear" />
     </view>
 
     <!-- 列表标题行 -->
     <view class="list-header">
-      <text class="list-title">{{ isManagementMode ? '商品分组' : '商品分类' }}</text>
+      <text class="list-title">{{ isManagementMode ? `${categoryLabel}分组` : categoryLabel }}</text>
       <view class="list-header-actions">
         <text class="list-count">
           {{ isManagementMode ? groups.length + ' 个分组' : filteredPrimaryCategories.length + ' 个一级分类' }}
@@ -77,10 +77,10 @@
       <!-- 空状态 -->
       <view v-else class="category-empty">
         <text class="empty-title">
-          {{ isManagementMode ? '暂无商品分组' : '暂无匹配的商品分类' }}
+          {{ isManagementMode ? `暂无${categoryLabel}分组` : `暂无匹配的${categoryLabel}` }}
         </text>
         <text class="empty-sub">
-          {{ isManagementMode ? '点击右下角新增商品分组' : '换个关键词搜索，或点击右下角新增分类' }}
+          {{ isManagementMode ? `点击右下角新增${categoryLabel}分组` : `换个关键词搜索，或点击右下角新增${categoryLabel}` }}
         </text>
       </view>
     </scroll-view>
@@ -96,8 +96,8 @@
         <view class="sheet-header">
           <text class="sheet-title">
             {{ isManagementMode
-              ? (editingGroupId ? '编辑商品分组' : '新增商品分组')
-              : '新增商品分类' }}
+              ? (editingGroupId ? `编辑${categoryLabel}分组` : `新增${categoryLabel}分组`)
+              : `新增${categoryLabel}` }}
           </text>
           <view class="close-button" hover-class="close-button--hover" @click="closeAddSheet">
             <text class="close-mark">×</text>
@@ -107,7 +107,7 @@
         <view class="sheet-field">
           <van-field :label="isManagementMode ? '分组名称' : '分类名称'" required :border="false" input-align="right"
             :value="newCategoryName" maxlength="40"
-            :placeholder="isManagementMode ? '请输入分组名称' : '请输入分类名称'"
+            :placeholder="isManagementMode ? `请输入${categoryLabel}分组名称` : `请输入${categoryLabel}名称`"
             @change="handleCategoryNameChange" />
         </view>
 
@@ -158,6 +158,7 @@ import {
 } from '@/services/stock'
 
 const authStore = useAuthStore()
+const isPackageCategory = ref(false)
 const isManagementMode = ref(false)
 const returnToSelectionMode = ref(false)
 const groups = ref<StockProductGroup[]>([])
@@ -171,6 +172,11 @@ const categoryError = ref('')
 const saving = ref(false)
 const deletingGroupId = ref('')
 const selectedParentId = ref('')
+const categoryType = computed(() => isPackageCategory.value ? 'package' : 'product')
+const categoryLabel = computed(() => isPackageCategory.value ? '包裹分类' : '商品分类')
+const categoryManagementTitle = computed(() =>
+  isPackageCategory.value ? '包裹分类管理' : '商品分组',
+)
 
 const primaryCategories = computed(() =>
   groups.value.filter((category) => !category.parentId),
@@ -222,9 +228,12 @@ onLoad((options) => {
     uni.switchTab({ url: '/pages/home/index' })
     return
   }
+  isPackageCategory.value = options?.type === 'package'
   isManagementMode.value = options?.mode === 'manage'
   uni.setNavigationBarTitle({
-    title: isManagementMode.value ? '商品分组' : '商品分类',
+    title: isManagementMode.value
+      ? categoryManagementTitle.value
+      : categoryLabel.value,
   })
   selectedPrimaryId.value =
     !isManagementMode.value && typeof options?.primaryId === 'string'
@@ -241,7 +250,7 @@ async function loadCategories() {
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
   try {
-    const result = await listStockProductGroups(tenantId)
+    const result = await listStockProductGroups(tenantId, categoryType.value)
     groups.value = result.groups
     reconcileSelection()
   } catch (error) {
@@ -262,7 +271,7 @@ function selectPrimary(category: StockProductGroup) {
 function enterManagementMode() {
   returnToSelectionMode.value = true
   isManagementMode.value = true
-  uni.setNavigationBarTitle({ title: '商品分组' })
+  uni.setNavigationBarTitle({ title: categoryManagementTitle.value })
 }
 
 function finishManagementMode() {
@@ -272,7 +281,7 @@ function finishManagementMode() {
   }
   returnToSelectionMode.value = false
   isManagementMode.value = false
-  uni.setNavigationBarTitle({ title: '商品分类' })
+  uni.setNavigationBarTitle({ title: categoryLabel.value })
   reconcileSelection()
 }
 
@@ -350,7 +359,7 @@ async function saveCategory() {
   if (saving.value) return
   const name = newCategoryName.value.trim()
   if (!name || name.length > 40) {
-    categoryError.value = `请输入 1 至 40 个字符的${isManagementMode.value ? '分组' : '分类'}名称`
+    categoryError.value = `请输入 1 至 40 个字符的${isManagementMode.value ? '分组' : categoryLabel.value}名称`
     return
   }
   const tenantId = authStore.currentTenant?.tenantId
@@ -360,15 +369,25 @@ async function saveCategory() {
   categoryError.value = ''
   try {
     if (editingGroupId.value) {
-      await updateStockProductGroup(tenantId, editingGroupId.value, name)
+      await updateStockProductGroup(
+        tenantId,
+        editingGroupId.value,
+        name,
+        categoryType.value,
+      )
       await loadCategories()
       closeAddSheet()
-      uni.showToast({ title: '商品分组已更新', icon: 'success' })
+      uni.showToast({ title: `${categoryLabel.value}已更新`, icon: 'success' })
       return
     }
 
     const parentId = selectedParentId.value
-    const result = await createStockProductGroup(tenantId, name, parentId)
+    const result = await createStockProductGroup(
+      tenantId,
+      name,
+      parentId,
+      categoryType.value,
+    )
     await loadCategories()
     if (!isManagementMode.value) {
       if (parentId) {
@@ -381,7 +400,7 @@ async function saveCategory() {
     closeAddSheet()
   } catch (error) {
     categoryError.value =
-      error instanceof Error ? error.message : '新增分类失败，请重试'
+      error instanceof Error ? error.message : `新增${categoryLabel.value}失败，请重试`
   } finally {
     saving.value = false
   }
@@ -390,7 +409,7 @@ async function saveCategory() {
 function confirmDeleteCategory(group: StockProductGroup) {
   if (deletingGroupId.value) return
   uni.showModal({
-    title: '删除商品分组',
+    title: `删除${categoryLabel.value}分组`,
     content: `确定删除“${group.name}”吗？如果商品正在引用或仍有子分组，系统会阻止删除。`,
     confirmText: '删除',
     confirmColor: '#dc2626',
@@ -404,12 +423,16 @@ function confirmDeleteCategory(group: StockProductGroup) {
 
       deletingGroupId.value = group.groupId
       try {
-        await deleteStockProductGroup(tenantId, group.groupId)
+        await deleteStockProductGroup(
+          tenantId,
+          group.groupId,
+          categoryType.value,
+        )
         await loadCategories()
-        uni.showToast({ title: '商品分组已删除', icon: 'success' })
+        uni.showToast({ title: `${categoryLabel.value}已删除`, icon: 'success' })
       } catch (error) {
         uni.showModal({
-          title: '无法删除分组',
+          title: `无法删除${categoryLabel.value}分组`,
           content: error instanceof Error ? error.message : '删除失败，请重试',
           showCancel: false,
         })
@@ -432,12 +455,17 @@ function confirmSelection() {
         category.parentId === selectedPrimaryId.value,
     )
     : undefined
-  uni.$emit('product:category-selected', {
+  uni.$emit(
+    isPackageCategory.value
+      ? 'stock:package-category-selected'
+      : 'product:category-selected',
+    {
     primaryCategoryId: primary?.groupId || '',
     primaryCategoryName: primary?.name || '',
     groupId: secondary?.groupId || '',
     groupName: secondary?.name || '',
-  })
+    },
+  )
   uni.navigateBack()
 }
 </script>

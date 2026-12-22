@@ -13,6 +13,30 @@ const CODE128_PATTERNS = [
   '113141', '114131', '311141', '411131', '211412', '211214', '211232', '2331112',
 ]
 
+export function stockDocumentBarcodePayload(documentCode: string): string {
+  const match = /^([RC])([a-f0-9]{30})$/i.exec(documentCode)
+  if (!match) {
+    throw new Error('单据码无效，无法生成条形码')
+  }
+
+  const decimalDigits = [0]
+  for (const character of match[2].toLowerCase()) {
+    let carry = Number.parseInt(character, 16)
+    for (let index = 0; index < decimalDigits.length; index += 1) {
+      const value = decimalDigits[index] * 16 + carry
+      decimalDigits[index] = value % 10
+      carry = Math.floor(value / 10)
+    }
+    while (carry > 0) {
+      decimalDigits.push(carry % 10)
+      carry = Math.floor(carry / 10)
+    }
+  }
+
+  const decimalCode = decimalDigits.reverse().join('').padStart(37, '0')
+  return `${match[1].toUpperCase() === 'R' ? '8' : '9'}${decimalCode}`
+}
+
 export function encodeCode128(value: string): string[] {
   if (!value) {
     throw new Error('商品条码为空，无法生成条码图片')

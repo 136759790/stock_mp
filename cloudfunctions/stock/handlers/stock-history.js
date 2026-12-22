@@ -263,8 +263,9 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
   }
 
   if (action === "resolveStockScan") {
-    const code = typeof data.code === "string" ? data.code.trim() : "";
-    if (!code) return failure(400, "扫码内容不能为空");
+    const scannedCode = typeof data.code === "string" ? data.code.trim() : "";
+    if (!scannedCode) return failure(400, "扫码内容不能为空");
+    const code = decodeStockDocumentBarcode(scannedCode) || scannedCode;
 
     await ensureCollection(RECORD_COLLECTION);
     const recordResult = await db
@@ -319,13 +320,16 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
       )
       .limit(2)
       .get();
-    if (productResult.data.length > 1) {
+    const activeProducts = (productResult.data || []).filter(
+      (item) => item.isDelisted !== true,
+    );
+    if (activeProducts.length > 1) {
       return success({ kind: "ambiguous" });
     }
-    if (productResult.data[0]) {
+    if (activeProducts[0]) {
       return success({
         kind: "product",
-        productId: productResult.data[0]._id,
+        productId: activeProducts[0]._id,
       });
     }
     return success({ kind: "notFound" });
@@ -438,6 +442,16 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
       typeof data.skuId === "string" ? data.skuId.trim() : "";
     const warehouse =
       typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    if (productId) {
+      const productResult = await db
+        .collection(ITEM_COLLECTION)
+        .where({ _id: productId, tenantId })
+        .limit(1)
+        .get();
+      if (!productResult.data[0] || productResult.data[0].isDelisted === true) {
+        return failure(404, "商品不存在或已下架");
+      }
+    }
     let query = db.collection(BATCH_COLLECTION).where({ tenantId });
     if (productId) query = query.where({ productId });
     if (skuId) query = query.where({ skuId });
@@ -469,6 +483,29 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
   }
 
   return null;
+}
+
+function decodeStockDocumentBarcode(value) {
+  const match = /^([89])(\d{37})$/.exec(value);
+  if (!match) return "";
+
+  const decimalDigits = Array.from(match[2], Number);
+  let hex = "";
+  while (decimalDigits.some((digit) => digit !== 0)) {
+    let remainder = 0;
+    for (let index = 0; index < decimalDigits.length; index += 1) {
+      const current = remainder * 10 + decimalDigits[index];
+      decimalDigits[index] = Math.floor(current / 16);
+      remainder = current % 16;
+    }
+    hex = remainder.toString(16) + hex;
+    while (decimalDigits.length > 1 && decimalDigits[0] === 0) {
+      decimalDigits.shift();
+    }
+  }
+  if (hex.length > 30) return "";
+
+  return `${match[1] === "8" ? "R" : "C"}${hex.padStart(30, "0")}`;
 }
 
 function normalizeStockPrintSettings(value) {

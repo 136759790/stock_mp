@@ -3,6 +3,8 @@ export interface ProductSku {
   name: string
   code?: string
   barcode?: string
+  costPrice?: number
+  suggestedRetailPrice?: number
   purchasePrice?: number
   salePrice?: number
   lowStockThreshold?: number
@@ -14,10 +16,17 @@ export interface ProductSkuInput {
   name: string
   code?: string
   barcode?: string
+  costPrice?: number | null
+  suggestedRetailPrice?: number | null
   purchasePrice?: number
   salePrice?: number
   lowStockThreshold?: number
   highStockThreshold?: number
+}
+
+export interface InventoryItemCustomField {
+  key: string
+  value: string
 }
 
 export interface InventoryItem {
@@ -29,6 +38,7 @@ export interface InventoryItem {
   groupId?: string
   categoryId?: string
   groupName?: string
+  brand?: string
   specification?: string
   location?: string
   notes?: string
@@ -43,6 +53,9 @@ export interface InventoryItem {
   unitConversionRate?: number
   imageFileId?: string
   skus?: ProductSku[]
+  customFields?: InventoryItemCustomField[]
+  isDelisted?: boolean
+  delistedAt?: number
   quantity: number
   createdBy: string
   createdByName?: string
@@ -55,7 +68,8 @@ export interface InventoryItemInput {
   barcode: string
   code?: string
   groupId?: string
-  specification: string
+  brand?: string
+  specification?: string
   location: string
   notes: string
   requiresExpiry: boolean
@@ -69,6 +83,7 @@ export interface InventoryItemInput {
   unitConversionRate?: number
   imageFileId?: string
   skus?: ProductSkuInput[]
+  customFields?: InventoryItemCustomField[]
 }
 
 export type InventoryItemUpdateInput = Omit<

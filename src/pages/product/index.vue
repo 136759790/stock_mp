@@ -99,11 +99,16 @@
         <view class="item-main">
           <text class="item-name">{{ item.name }}</text>
           <view class="item-meta-row">
-            <text v-if="item.code" class="item-sub">
+            <text v-if="isListFieldVisible('code') && item.code" class="item-sub">
               编号：{{ item.code }}
             </text>
-            <text v-if="item.skus && item.skus.length > 1" class="sku-count-badge">
+            <text v-if="isListFieldVisible('skuCount') && item.skus && item.skus.length > 1" class="sku-count-badge">
               {{ item.skus.length }} 个规格
+            </text>
+          </view>
+          <view v-if="extraListFields.length" class="item-extra-row">
+            <text v-for="field in extraListFields" :key="field.key" class="item-extra-field">
+              {{ field.label }}：{{ getListFieldValue(item, field.key) }}
             </text>
           </view>
         </view>
@@ -119,7 +124,7 @@
     </view>
 
     <!-- 右下角新增 FAB 悬浮按钮 -->
-    <view class="fab-btn" hover-class="fab-btn--hover" @click="openCreatePage">
+    <view v-if="isAdmin" class="fab-btn" hover-class="fab-btn--hover" @click="openCreatePage">
       <text class="fab-plus">＋</text>
     </view>
 
@@ -127,6 +132,31 @@
     <van-action-sheet :show="showMoreSheet" :actions="moreActions" cancel-text="取消" close-on-click-action
       close-on-click-overlay @select="handleMoreSelect" @close="showMoreSheet = false"
       @cancel="showMoreSheet = false" />
+
+    <van-popup :show="showFieldSettings" position="bottom" round safe-area-inset-bottom
+      @close="showFieldSettings = false">
+      <view class="field-settings-sheet">
+        <view class="field-settings-header">
+          <view>
+            <text class="field-settings-title">列表显示字段</text>
+            <text class="field-settings-hint">商品名称和库存固定显示</text>
+          </view>
+          <view class="field-settings-close" hover-class="field-settings-close--hover"
+            @click="showFieldSettings = false">×</view>
+        </view>
+        <view v-for="field in listFieldOptions" :key="field.key" class="field-option"
+          hover-class="field-option--hover" @click="toggleListField(field.key)">
+          <text class="field-option-label">{{ field.label }}</text>
+          <view class="field-option-check" :class="{ 'field-option-check--active': isDraftListFieldVisible(field.key) }">
+            <van-icon v-if="isDraftListFieldVisible(field.key)" name="success" size="14px" color="#ffffff" />
+          </view>
+        </view>
+        <view class="field-settings-done" :class="{ 'field-settings-done--disabled': savingFieldSettings }"
+          hover-class="field-settings-done--hover" @click="saveFieldSettings">
+          {{ savingFieldSettings ? '保存中...' : '保存设置' }}
+        </view>
+      </view>
+    </van-popup>
   </view>
 </template>
 
@@ -136,13 +166,33 @@ import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { listInventory } from '@/services/inventory'
 import { cloudService } from '@/services/CloudService'
-import { listStockProductGroups, type StockProductGroup } from '@/services/stock'
+import {
+  getStockProductListFields,
+  listStockProductGroups,
+  saveStockProductListFields,
+  type StockProductGroup,
+  type StockProductListFieldKey,
+} from '@/services/stock'
 import type { InventoryItem } from '@/types/inventory'
 
 interface MoreAction {
   name: string
-  key: 'add' | 'refresh' | 'resetSearch'
+  key: 'add' | 'refresh' | 'resetSearch' | 'fieldSettings'
 }
+
+const DEFAULT_LIST_FIELDS: StockProductListFieldKey[] = ['code', 'skuCount']
+const listFieldOptions: Array<{ key: StockProductListFieldKey; label: string }> = [
+  { key: 'code', label: '商品编码' },
+  { key: 'barcode', label: '商品条码' },
+  { key: 'skuCount', label: '规格数量' },
+  { key: 'brand', label: '品牌' },
+  { key: 'groupName', label: '商品分类' },
+  { key: 'unit', label: '计量单位' },
+  { key: 'location', label: '存放位置' },
+  { key: 'costPrice', label: '成本价' },
+  { key: 'suggestedRetailPrice', label: '建议零售价' },
+  { key: 'notes', label: '备注' },
+]
 
 const authStore = useAuthStore()
 const items = ref<InventoryItem[]>([])
@@ -156,14 +206,31 @@ const appliedKeyword = ref('')
 const loading = ref(false)
 const errorMessage = ref('')
 const showMoreSheet = ref(false)
+const showFieldSettings = ref(false)
+const savingFieldSettings = ref(false)
+const selectedListFields = ref<StockProductListFieldKey[]>([...DEFAULT_LIST_FIELDS])
+const draftListFields = ref<StockProductListFieldKey[]>([...DEFAULT_LIST_FIELDS])
 let loadedTenantId = ''
 let inventoryRequestId = 0
 
-const moreActions: MoreAction[] = [
-  { name: '新增商品', key: 'add' },
+const isAdmin = computed(() => authStore.currentTenant?.role === 'admin')
+const moreActions = computed<MoreAction[]>(() => [
+  ...(isAdmin.value ? [{ name: '新增商品', key: 'add' as const }] : []),
   { name: '刷新商品列表', key: 'refresh' },
   { name: '重置搜索条件', key: 'resetSearch' },
-]
+  ...(isAdmin.value
+    ? [{ name: '设置列表显示字段', key: 'fieldSettings' as const }]
+    : []),
+])
+
+const extraListFields = computed(() =>
+  listFieldOptions.filter(
+    (field) =>
+      field.key !== 'code' &&
+      field.key !== 'skuCount' &&
+      selectedListFields.value.includes(field.key),
+  ),
+)
 
 const primaryGroups = computed(() =>
   groups.value.filter((group) => !group.parentId),
@@ -215,14 +282,16 @@ async function loadInventory() {
     items.value = []
     itemImageUrls.value = {}
     groups.value = []
+    selectedListFields.value = [...DEFAULT_LIST_FIELDS]
   }
   loadedTenantId = tenantId
   const requestId = ++inventoryRequestId
   loading.value = true
   errorMessage.value = ''
-  const [inventoryResult, groupsResult] = await Promise.allSettled([
+  const [inventoryResult, groupsResult, fieldsResult] = await Promise.allSettled([
     listInventory(tenantId),
     listStockProductGroups(tenantId),
+    getStockProductListFields(tenantId),
   ])
   if (requestId !== inventoryRequestId) {
     return
@@ -240,6 +309,11 @@ async function loadInventory() {
     groups.value = groupsResult.value.groups
   } else {
     errors.push(getErrorMessage(groupsResult.reason))
+  }
+  if (fieldsResult.status === 'fulfilled') {
+    selectedListFields.value = fieldsResult.value.fields
+  } else {
+    errors.push(getErrorMessage(fieldsResult.reason))
   }
   errorMessage.value = errors.join('；')
   loading.value = false
@@ -335,10 +409,81 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
     void loadInventory()
   } else if (key === 'resetSearch') {
     handleClearSearch()
+  } else if (key === 'fieldSettings') {
+    openFieldSettings()
   }
 }
 
+function isListFieldVisible(key: StockProductListFieldKey) {
+  return selectedListFields.value.includes(key)
+}
+
+function isDraftListFieldVisible(key: StockProductListFieldKey) {
+  return draftListFields.value.includes(key)
+}
+
+function openFieldSettings() {
+  if (!isAdmin.value) return
+  draftListFields.value = [...selectedListFields.value]
+  showFieldSettings.value = true
+}
+
+function toggleListField(key: StockProductListFieldKey) {
+  const nextFields = isDraftListFieldVisible(key)
+    ? draftListFields.value.filter((field) => field !== key)
+    : [...draftListFields.value, key]
+  draftListFields.value = nextFields
+}
+
+async function saveFieldSettings() {
+  if (savingFieldSettings.value || !isAdmin.value) return
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  savingFieldSettings.value = true
+  try {
+    const result = await saveStockProductListFields(tenantId, draftListFields.value)
+    selectedListFields.value = result.fields
+    showFieldSettings.value = false
+    uni.showToast({ title: '列表显示设置已保存', icon: 'success' })
+  } catch (error) {
+    uni.showToast({
+      title: getErrorMessage(error),
+      icon: 'none',
+    })
+  } finally {
+    savingFieldSettings.value = false
+  }
+}
+
+function getListFieldValue(item: InventoryItem, key: StockProductListFieldKey): string {
+  if (key === 'brand') return item.brand || item.specification || ''
+  if (key === 'groupName') return item.groupName || ''
+  if (key === 'unit') return item.unit || ''
+  if (key === 'location') return item.location || ''
+  if (key === 'notes') return item.notes || ''
+  if (key === 'costPrice' || key === 'suggestedRetailPrice') {
+    const skus = item.skus || []
+    if (!skus.length) return ''
+    if (key === 'suggestedRetailPrice') {
+      const price = skus[0].suggestedRetailPrice
+      if (price === undefined) return ''
+      return skus.every((sku) => sku.suggestedRetailPrice === price)
+        ? `${price} 元`
+        : '多规格'
+    }
+    if (skus.length > 1) return '多规格'
+    const price = skus[0][key]
+    return price === undefined ? '' : `${price} 元`
+  }
+  if (key === 'barcode') return item.barcode || ''
+  return ''
+}
+
 function openCreatePage() {
+  if (!isAdmin.value) {
+    uni.showToast({ title: '仅管理员可以创建商品', icon: 'none' })
+    return
+  }
   uni.navigateTo({ url: '/pages/product/create/index' })
 }
 
@@ -718,5 +863,112 @@ function getErrorMessage(error: unknown): string {
 
 .retry-btn--hover {
   opacity: 0.9;
+}
+
+.item-extra-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6rpx 14rpx;
+}
+
+.item-extra-field {
+  color: #8b929c;
+  font-size: 21rpx;
+  line-height: 1.4;
+}
+
+.field-settings-sheet {
+  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  background: #ffffff;
+}
+
+.field-settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18rpx;
+}
+
+.field-settings-header > view:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.field-settings-title {
+  color: #1f2937;
+  font-size: 30rpx;
+  font-weight: 700;
+}
+
+.field-settings-hint {
+  color: #8b929c;
+  font-size: 22rpx;
+}
+
+.field-settings-close {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 12rpx;
+  background: #f3f4f6;
+  color: #4b5563;
+  font-size: 34rpx;
+  line-height: 56rpx;
+  text-align: center;
+}
+
+.field-settings-close--hover,
+.field-option--hover {
+  background: #f3f4f6;
+}
+
+.field-option {
+  min-height: 84rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1rpx solid #f2f3f5;
+}
+
+.field-option-label {
+  color: #374151;
+  font-size: 26rpx;
+}
+
+.field-option-check {
+  width: 36rpx;
+  height: 36rpx;
+  border: 2rpx solid #d1d5db;
+  border-radius: 8rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.field-option-check--active {
+  border-color: #1f2937;
+  background: #1f2937;
+}
+
+.field-settings-done {
+  height: 82rpx;
+  margin-top: 24rpx;
+  border-radius: 16rpx;
+  background: #1f2937;
+  color: #ffffff;
+  font-size: 27rpx;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.field-settings-done--hover {
+  opacity: 0.9;
+}
+
+.field-settings-done--disabled {
+  opacity: 0.55;
 }
 </style>

@@ -177,10 +177,17 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
     const inventory = await getAllQueryData(
       db.collection(ITEM_COLLECTION).where({ tenantId }).orderBy("updatedAt", "desc"),
     );
+    const activeInventory = inventory.filter((item) => item.isDelisted !== true);
     const selectedSet = new Set(requestedIds);
     const selectedItems = mode === "all"
-      ? inventory
-      : inventory.filter((item) => selectedSet.has(item._id));
+      ? activeInventory
+      : activeInventory.filter((item) => selectedSet.has(item._id));
+    if (
+      mode === "partial" &&
+      selectedSet.size !== selectedItems.length
+    ) {
+      return failure(409, "所选商品不存在或已下架，请刷新商品列表");
+    }
     if (mode === "partial" && selectedItems.length === 0) {
       return failure(400, "请至少选择一个盘点商品");
     }

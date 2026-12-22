@@ -88,6 +88,13 @@
             <text class="action-title">出库</text>
           </view>
 
+          <view class="action-card" hover-class="action-card--hover" @click="handlePackageOut">
+            <view class="action-icon package">
+              <van-icon name="gift-o" size="22px" color="#7c3aed" />
+            </view>
+            <text class="action-title">套餐出库</text>
+          </view>
+
           <view class="action-card" hover-class="action-card--hover" @click="handleCheck">
             <view class="action-icon check">
               <van-icon name="todo-list-o" size="22px" color="#e67e22" />
@@ -147,6 +154,10 @@
             {{ todoCount }}
           </text>
         </view>
+      </view>
+
+      <view class="home-fab" hover-class="home-fab--hover" @click="openQuickCreate">
+        <text class="home-fab-plus">＋</text>
       </view>
     </template>
   </view>
@@ -266,11 +277,15 @@ function openTenantSelector() {
 }
 
 function handleStockIn() {
-  uni.navigateTo({ url: '/pages/stock/inbound/index' })
+  uni.navigateTo({ url: '/pages/stock/records/index?type=inbound' })
 }
 
 function handleStockOut() {
-  uni.navigateTo({ url: '/pages/stock/outbound/index' })
+  uni.navigateTo({ url: '/pages/stock/records/index?type=outbound' })
+}
+
+function handlePackageOut() {
+  uni.navigateTo({ url: '/pages/stock/records/index?type=package' })
 }
 
 function handleCheck() {
@@ -279,6 +294,23 @@ function handleCheck() {
 
 function handleTransfer() {
   uni.navigateTo({ url: '/pages/stock/transfer/index' })
+}
+
+function openQuickCreate() {
+  const actions = [
+    { label: '出库', url: '/pages/stock/outbound/index' },
+    { label: '入库', url: '/pages/stock/inbound/index' },
+    { label: '套餐出库', url: '/pages/stock/outbound/index?mode=package' },
+    { label: '盘点', url: '/pages/stock/check/create/index' },
+    { label: '调拨', url: '/pages/stock/transfer/create/index' },
+  ]
+  uni.showActionSheet({
+    itemList: actions.map((action) => action.label),
+    success: ({ tapIndex }) => {
+      const action = actions[tapIndex]
+      if (action) uni.navigateTo({ url: action.url })
+    },
+  })
 }
 
 function handleScan() {
@@ -534,6 +566,10 @@ function handleTodoClick() {
   background: #f0efff;
 }
 
+.action-icon.package {
+  background: #f4edff;
+}
+
 .action-card--scan {
   width: 100%;
   box-sizing: border-box;
@@ -619,6 +655,33 @@ function handleTodoClick() {
 
 .todo-count.has-count {
   color: #1684fc;
+}
+
+.home-fab {
+  position: fixed;
+  right: 28rpx;
+  bottom: calc(132rpx + env(safe-area-inset-bottom));
+  z-index: 20;
+  width: 96rpx;
+  height: 96rpx;
+  border: 1rpx solid #1f2937;
+  border-radius: 16rpx;
+  background: #1f2937;
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 8rpx 20rpx rgba(31, 41, 55, 0.18);
+}
+
+.home-fab--hover {
+  background: #374151;
+}
+
+.home-fab-plus {
+  font-size: 42rpx;
+  line-height: 1;
 }
 
 /* 页面级加载遮罩 */

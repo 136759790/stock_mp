@@ -19,8 +19,10 @@
           <text class="summary-value">{{ supplier }}</text>
         </view>
         <view class="summary-row">
-          <text class="summary-label">商品数量</text>
-          <text class="summary-value">{{ count }} 种，共 {{ total }} 件</text>
+          <text class="summary-label">{{ packageMode ? '套餐数量' : '商品数量' }}</text>
+          <text class="summary-value">
+            {{ count }} 种，共 {{ total }} {{ packageMode ? '套' : '件' }}
+          </text>
         </view>
       </view>
     </view>
@@ -72,6 +74,7 @@ const warehouse = ref('')
 const supplier = ref('')
 const count = ref('0')
 const total = ref('0')
+const packageMode = ref(false)
 
 const stockTypeLabel = computed(() =>
   stockType.value === 'outbound' ? '出库' : '入库',
@@ -86,6 +89,7 @@ onLoad((options) => {
   supplier.value = decode(options?.supplier)
   count.value = decode(options?.count) || '0'
   total.value = decode(options?.total) || '0'
+  packageMode.value = options?.packageMode === '1'
 })
 
 function decode(value: unknown) {
@@ -103,7 +107,7 @@ function summaryText() {
     `日期：${date.value}`,
     `仓库：${warehouse.value || '未设置'}`,
     supplier.value ? `${stockType.value === 'inbound' ? '供应商' : '客户'}：${supplier.value}` : '',
-    `商品：${count.value}种，共${total.value}件`,
+    `${packageMode.value ? '套餐' : '商品'}：${count.value}种，共${total.value}${packageMode.value ? '套' : '件'}`,
   ].filter(Boolean).join('\n')
 }
 
@@ -128,12 +132,16 @@ function copyForPrint() {
 
 onShareAppMessage(() => ({
   title: `${stockTypeLabel.value}成功：${title.value}`,
-  path: `/pages/stock/success/index?type=${stockType.value}&recordId=${encodeURIComponent(recordId.value)}&title=${encodeURIComponent(title.value)}&date=${encodeURIComponent(date.value)}&warehouse=${encodeURIComponent(warehouse.value)}&supplier=${encodeURIComponent(supplier.value)}&count=${encodeURIComponent(count.value)}&total=${encodeURIComponent(total.value)}`,
+  path: `/pages/stock/success/index?type=${stockType.value}&recordId=${encodeURIComponent(recordId.value)}&title=${encodeURIComponent(title.value)}&date=${encodeURIComponent(date.value)}&warehouse=${encodeURIComponent(warehouse.value)}&supplier=${encodeURIComponent(supplier.value)}&count=${encodeURIComponent(count.value)}&total=${encodeURIComponent(total.value)}${packageMode.value ? '&packageMode=1' : ''}`,
 }))
 
 function createAnother() {
   if (stockType.value === 'outbound') {
-    uni.redirectTo({ url: '/pages/stock/outbound/index' })
+    uni.redirectTo({
+      url: packageMode.value
+        ? '/pages/stock/outbound/index?mode=package'
+        : '/pages/stock/outbound/index',
+    })
     return
   }
 

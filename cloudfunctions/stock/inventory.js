@@ -12,9 +12,11 @@ const {
   getActiveStockChecks,
 } = require("./shared");
 const { getTenantMember } = require("./tenant");
+const { expandStockPackageSelections } = require("./handlers/stock-packages");
 const handleStockHistoryAction = require("./handlers/stock-history");
 const handleTransferAction = require("./handlers/transfers");
 const handleStockApprovalAction = require("./handlers/stock-approvals");
+const { handleStockPackageAction } = require("./handlers/stock-packages");
 const handlers = [
   require("./handlers/stock-check"),
   handleStockHistoryAction,
@@ -22,10 +24,11 @@ const handlers = [
   require("./handlers/stock-settings"),
   require("./handlers/stock-records"),
   handleTransferAction,
+  handleStockPackageAction,
 ];
 
 async function handleInventoryAction(action, event, openid, options = {}) {
-  const data = event.data && typeof event.data === "object" ? event.data : {};
+  let data = event.data && typeof event.data === "object" ? event.data : {};
   const internalExecution = options.internalExecution === true;
   if (action === "getPublicStockDocument") {
     return handleStockHistoryAction({
@@ -59,6 +62,38 @@ async function handleInventoryAction(action, event, openid, options = {}) {
   const member = await getTenantMember(openid, tenantId);
   if (!member) {
     return failure(403, "无权访问该租户");
+  }
+  if (action === "createOutboundRecord" && data.packages !== undefined) {
+    if (!Array.isArray(data.packages)) {
+      return failure(400, "套餐出库明细无效");
+    }
+    if (data.packages.length > 0) {
+      const expansion = await expandStockPackageSelections(
+        tenantId,
+        data.packages,
+      );
+      if (expansion.error) {
+        return failure(expansion.code, expansion.error);
+      }
+      data = {
+        ...data,
+        packages: expansion.packages,
+        items: expansion.items,
+      };
+    }
+  }
+  const adminOnlyProductActions = [
+    "createInventoryItem",
+    "updateInventoryItem",
+    "delistInventoryItem",
+    "addProductSku",
+    "updateInventoryItemImage",
+  ];
+  if (
+    adminOnlyProductActions.includes(action) &&
+    member.role !== "admin"
+  ) {
+    return failure(403, "仅管理员可以创建或编辑商品");
   }
   if (
     !internalExecution &&
@@ -118,6 +153,10 @@ async function handleInventoryAction(action, event, openid, options = {}) {
     action !== "getStockMiniCode" &&
     action !== "getStockPrintSettings" &&
     action !== "saveStockPrintSettings" &&
+    action !== "getStockProductListFields" &&
+    action !== "getStockProductVisibilitySettings" &&
+    action !== "listStockPackages" &&
+    action !== "getStockPackage" &&
     action !== "listProductStockMovements" &&
     action !== "resolveStockScan" &&
     action !== "listStockBatches" &&
@@ -131,6 +170,7 @@ async function handleInventoryAction(action, event, openid, options = {}) {
   const stockMutationActions = [
     "createInventoryItem",
     "updateInventoryItem",
+    "delistInventoryItem",
     "addProductSku",
     "createInboundRecord",
     "createOutboundRecord",
@@ -150,6 +190,8 @@ async function handleInventoryAction(action, event, openid, options = {}) {
       : action === "addProductSku"
         ? [typeof data.productId === "string" ? data.productId.trim() : ""].filter(Boolean)
         : action === "updateInventoryItem"
+          ? [typeof data.productId === "string" ? data.productId.trim() : ""].filter(Boolean)
+        : action === "delistInventoryItem"
           ? [typeof data.productId === "string" ? data.productId.trim() : ""].filter(Boolean)
         : action === "adjustInventoryItem"
           ? [typeof data.id === "string" ? data.id.trim() : ""].filter(Boolean)

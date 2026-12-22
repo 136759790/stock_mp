@@ -257,6 +257,10 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
         await transaction.rollback();
         return failure(404, `商品不存在：${entry.name}`);
       }
+      if (product.isDelisted === true) {
+        await transaction.rollback();
+        return failure(409, `商品已下架，不能调拨：${entry.name}`);
+      }
 
       if (Array.isArray(product.skus) && product.skus.length) {
         const skuIndex = entry.skuId

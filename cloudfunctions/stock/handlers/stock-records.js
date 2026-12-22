@@ -18,6 +18,7 @@ const {
   getCreatedByName,
   makeStockDocumentCode
 } = require("../shared");
+const { expandStockPackageSelections } = require("./stock-packages");
 
 async function handleStockRecordAction({ action, event, openid, tenantId, member, data }) {
   if (action === "createInboundRecord") {
@@ -150,6 +151,10 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
         if (!existing) {
           await transaction.rollback();
           return failure(404, `商品不存在：${entry.name}`);
+        }
+        if (existing.isDelisted === true) {
+          await transaction.rollback();
+          return failure(409, `商品已下架，不能入库：${entry.name}`);
         }
         if (existing.requiresExpiry === true && !entry.expiryDate) {
           await transaction.rollback();
@@ -329,13 +334,22 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
     const recorderId =
       typeof data.recorderId === "string" ? data.recorderId.trim() : "";
     const notes = typeof data.notes === "string" ? data.notes.trim() : "";
+    const trackingNumber =
+      typeof data.trackingNumber === "string"
+        ? data.trackingNumber.trim()
+        : "";
     const imageFileIds = Array.isArray(data.imageFileIds)
       ? data.imageFileIds.filter(
           (fileId) =>
             typeof fileId === "string" && fileId.startsWith("cloud://"),
         )
       : [];
-    const items = Array.isArray(data.items) ? data.items : [];
+    let items = Array.isArray(data.items) ? data.items : [];
+    const packageSelections = Array.isArray(data.packages) ? data.packages : [];
+    const normalizedPackages = [];
+    if (data.packages !== undefined && !Array.isArray(data.packages)) {
+      return failure(400, "套餐出库明细无效");
+    }
 
     if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
       return failure(400, "出库日期无效");
@@ -352,8 +366,22 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
     if (!recorder) {
       return failure(400, "请选择记录人");
     }
+    if (trackingNumber.length > 128) {
+      return failure(400, "快递单号不能超过 128 个字符");
+    }
+    if (packageSelections.length > 0) {
+      const expansion = await expandStockPackageSelections(
+        tenantId,
+        packageSelections,
+      );
+      if (expansion.error) {
+        return failure(expansion.code, expansion.error);
+      }
+      normalizedPackages.push(...expansion.packages);
+      items = expansion.items;
+    }
     if (items.length === 0) {
-      return failure(400, "请至少添加一个出库商品");
+      return failure(400, "请至少添加一个出库商品或套餐");
     }
 
     await ensureCollection(RECORD_COLLECTION);
@@ -464,6 +492,10 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
         if (!existing) {
           await transaction.rollback();
           return failure(404, `商品不存在：${entry.name}`);
+        }
+        if (existing.isDelisted === true) {
+          await transaction.rollback();
+          return failure(409, `商品已下架，不能出库：${entry.name}`);
         }
         const quantity = existing.quantity - entry.quantity;
         if (quantity < 0) {
@@ -666,7 +698,11 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
         warehouse,
         recorder,
         recorderId,
+        ...(trackingNumber ? { trackingNumber } : {}),
         items: normalizedItems,
+        ...(normalizedPackages.length > 0
+          ? { packages: normalizedPackages }
+          : {}),
         totalQuantity: normalizedItems.reduce(
           (total, entry) => total + entry.quantity,
           0,
@@ -736,6 +772,10 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
       if (!existing) {
         await transaction.rollback();
         return failure(404, "商品不存在");
+      }
+      if (existing.isDelisted === true) {
+        await transaction.rollback();
+        return failure(409, "商品已下架，不能调整库存");
       }
 
       const quantity = existing.quantity + delta;

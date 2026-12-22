@@ -36,7 +36,7 @@
 
       <view class="section-header-row">
         <text class="section-title">规格 / SKU</text>
-        <view class="add-sku-btn" hover-class="add-sku-btn--hover" @click="openAddSkuPopup">
+        <view v-if="isAdmin" class="add-sku-btn" hover-class="add-sku-btn--hover" @click="openAddSkuPopup">
           <text>＋ 添加规格</text>
         </view>
       </view>
@@ -52,6 +52,11 @@
               <text class="sku-name">{{ sku.name }}</text>
               <text class="sku-meta">
                 编码：{{ sku.code || '未设置' }} · 条码：{{ sku.barcode || '未设置' }}
+              </text>
+              <text v-if="sku.costPrice !== undefined || sku.suggestedRetailPrice !== undefined" class="sku-meta">
+                <text v-if="sku.costPrice !== undefined">成本价：{{ sku.costPrice }} 元</text>
+                <text v-if="sku.costPrice !== undefined && sku.suggestedRetailPrice !== undefined"> · </text>
+                <text v-if="sku.suggestedRetailPrice !== undefined">建议零售价：{{ sku.suggestedRetailPrice }} 元</text>
               </text>
             </view>
             <view class="sku-right">
@@ -89,7 +94,7 @@
             </template>
           </van-cell>
           <van-cell title="计量单位" :border="true" :value="item.unit || '未设置'" />
-          <van-cell title="商品规格" :border="false" :value="item.specification || '未设置'" />
+          <van-cell title="品牌" :border="false" :value="item.brand || item.specification || '未设置'" />
         </van-cell-group>
       </view>
 
@@ -117,14 +122,18 @@
         <view v-if="showAuxiliary" class="info-panel auxiliary-panel">
           <van-cell-group :border="false">
             <van-cell title="存放位置" :border="true" :value="item.location || '未设置'" />
-            <van-cell title="入库参考价" :border="true"
-              :value="item.purchasePrice !== undefined ? `${item.purchasePrice} 元` : '未设置'" />
-            <van-cell title="出库参考价" :border="true"
-              :value="item.salePrice !== undefined ? `${item.salePrice} 元` : '未设置'" />
             <van-cell title="到期管理" :border="true" :value="item.requiresExpiry ? '已开启' : '未开启'" />
             <van-cell title="备注" :border="false" :value="item.notes || '无'" />
           </van-cell-group>
         </view>
+      </view>
+
+      <view v-if="item.customFields && item.customFields.length" class="section-title">自定义字段</view>
+      <view v-if="item.customFields && item.customFields.length" class="info-panel">
+        <van-cell-group :border="false">
+          <van-cell v-for="(field, index) in item.customFields" :key="`${field.key}-${index}`"
+            :title="field.key" :border="index < item.customFields.length - 1" :value="field.value" />
+        </van-cell-group>
       </view>
     </view>
 
@@ -155,6 +164,10 @@
           <van-cell-group :border="false">
             <van-field label="规格名称" required :border="true" :value="newSkuForm.name" maxlength="40"
               placeholder="例如：红色 / L、500ml" @change="updateNewSkuField('name', $event)" />
+            <van-field label="成本价" type="digit" :border="true" :value="newSkuForm.costPrice" maxlength="12"
+              placeholder="选填，最多两位小数" @change="updateNewSkuField('costPrice', $event)" />
+            <van-field label="建议零售价" type="digit" :border="true" :value="newSkuForm.suggestedRetailPrice" maxlength="12"
+              placeholder="选填，最多两位小数" @change="updateNewSkuField('suggestedRetailPrice', $event)" />
             <van-field label="规格条码" :border="true" :value="newSkuForm.barcode" maxlength="64"
               placeholder="可扫码，留空自动生成" @change="updateNewSkuField('barcode', $event)">
               <template #button>
@@ -178,14 +191,15 @@
 
 <script setup lang="ts">
 import { onLoad, onShow } from '@dcloudio/uni-app'
-import { reactive, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import { listInventory } from '@/services/inventory'
-import { addStockProductSku } from '@/services/stock'
+import { addStockProductSku, delistStockInventoryItem } from '@/services/stock'
 import { cloudService } from '@/services/CloudService'
 import type { InventoryItem, ProductSku } from '@/types/inventory'
 
 const authStore = useAuthStore()
+const isAdmin = computed(() => authStore.currentTenant?.role === 'admin')
 const item = ref<InventoryItem | null>(null)
 const imageUrl = ref('')
 const loading = ref(false)
@@ -199,6 +213,8 @@ const newSkuForm = reactive({
   name: '',
   barcode: '',
   code: '',
+  costPrice: '',
+  suggestedRetailPrice: '',
 })
 
 interface MoreAction {
@@ -206,12 +222,16 @@ interface MoreAction {
   key: 'inbound' | 'outbound' | 'edit' | 'delist'
 }
 
-const moreActions: MoreAction[] = [
+const moreActions = computed<MoreAction[]>(() => [
   { name: '入库', key: 'inbound' },
   { name: '出库', key: 'outbound' },
-  { name: '编辑', key: 'edit' },
-  { name: '下架', key: 'delist' },
-]
+  ...(isAdmin.value
+    ? [
+        { name: '编辑', key: 'edit' as const },
+        { name: '下架', key: 'delist' as const },
+      ]
+    : []),
+])
 
 onLoad((options) => {
   productId.value =
@@ -297,14 +317,20 @@ function navigateToBarcode(barcode: string, name: string) {
 }
 
 function openAddSkuPopup() {
+  if (!isAdmin.value) {
+    uni.showToast({ title: '仅管理员可以添加商品规格', icon: 'none' })
+    return
+  }
   newSkuForm.name = ''
   newSkuForm.barcode = ''
   newSkuForm.code = ''
+  newSkuForm.costPrice = ''
+  newSkuForm.suggestedRetailPrice = ''
   showAddSkuPopup.value = true
 }
 
 function updateNewSkuField(
-  field: 'name' | 'barcode' | 'code',
+  field: 'name' | 'barcode' | 'code' | 'costPrice' | 'suggestedRetailPrice',
   event: { detail?: string | { value?: string } },
 ) {
   newSkuForm[field] =
@@ -327,6 +353,10 @@ function scanNewSkuBarcode() {
 }
 
 async function submitAddSku() {
+  if (!isAdmin.value) {
+    uni.showToast({ title: '仅管理员可以添加商品规格', icon: 'none' })
+    return
+  }
   if (addingSku.value) return
   const tenantId = authStore.currentTenant?.tenantId
   const currentItem = item.value
@@ -337,12 +367,35 @@ async function submitAddSku() {
     return
   }
 
+  const skuPrices: { costPrice: number | null; suggestedRetailPrice: number | null } = {
+    costPrice: null,
+    suggestedRetailPrice: null,
+  }
+  for (const [field, label] of [
+    ['costPrice', '成本价'],
+    ['suggestedRetailPrice', '建议零售价'],
+  ] as const) {
+    const priceText = newSkuForm[field].trim()
+    if (!priceText) continue
+    if (!/^\d+(?:\.\d{1,2})?$/.test(priceText)) {
+      uni.showToast({ title: `${label}最多保留两位小数`, icon: 'none' })
+      return
+    }
+    const value = Number(priceText)
+    if (!Number.isFinite(value) || value < 0 || value > 999999999.99) {
+      uni.showToast({ title: `请输入有效的${label}`, icon: 'none' })
+      return
+    }
+    skuPrices[field] = value
+  }
+
   addingSku.value = true
   try {
     const result = await addStockProductSku(tenantId, currentItem._id, {
       name,
       ...(newSkuForm.barcode.trim() ? { barcode: newSkuForm.barcode.trim() } : {}),
       ...(newSkuForm.code.trim() ? { code: newSkuForm.code.trim() } : {}),
+      ...skuPrices,
     })
     item.value = result.item
     showAddSkuPopup.value = false
@@ -378,6 +431,14 @@ function handleViewRecords() {
 function handleMoreSelect(event: { detail?: MoreAction }) {
   const key = event.detail?.key
   showMoreSheet.value = false
+  if ((key === 'edit' || key === 'delist') && !isAdmin.value) {
+    uni.showToast({ title: '仅管理员可以编辑商品', icon: 'none' })
+    return
+  }
+  if (key === 'delist') {
+    if (item.value) confirmDelist(item.value)
+    return
+  }
   const labels: Record<MoreAction['key'], string> = {
     inbound: '入库',
     outbound: '出库',
@@ -393,7 +454,10 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
       return
     }
     if (key === 'outbound') {
-      uni.navigateTo({ url: '/pages/stock/outbound/index' })
+      if (!item.value) return
+      uni.navigateTo({
+        url: `/pages/stock/outbound/index?productId=${encodeURIComponent(item.value._id)}`,
+      })
       return
     }
     if (key === 'edit') {
@@ -406,6 +470,39 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
     uni.showToast({ title: `${labels[key]}功能待接入`, icon: 'none' })
   }
 }
+
+function confirmDelist(currentItem: InventoryItem) {
+  if (!isAdmin.value) return
+  const quantity = Number(currentItem.quantity || 0)
+  const stockWarning = quantity > 0
+    ? `当前库存：${formatStock(quantity, currentItem.unit)}。`
+    : ''
+  uni.showModal({
+    title: '确认下架商品',
+    content: `${stockWarning}下架后，该商品将从商品列表及入库、出库、调拨、盘点等操作中隐藏，现有库存不会清除，原有单据仍可查看。确定继续吗？`,
+    confirmText: '确认下架',
+    cancelText: '取消',
+    success(result) {
+      if (result.confirm) void delistProduct(currentItem)
+    },
+  })
+}
+
+async function delistProduct(currentItem: InventoryItem) {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId) return
+  try {
+    await delistStockInventoryItem(tenantId, currentItem._id)
+    uni.showToast({ title: '商品已下架', icon: 'success' })
+    uni.navigateBack()
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '下架失败，请重试',
+      icon: 'none',
+    })
+  }
+}
+
 </script>
 
 <style scoped>

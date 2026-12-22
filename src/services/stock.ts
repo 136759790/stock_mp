@@ -67,6 +67,7 @@ export interface StockProductGroup {
   groupId: string
   name: string
   parentId?: string
+  categoryType?: 'product' | 'package'
 }
 
 export interface StockOption {
@@ -91,6 +92,73 @@ export type StockPrintDocumentType = 'inbound' | 'outbound' | 'transfer' | 'stoc
 export interface StockPrintSettings {
   paperFormatByType: Record<StockPrintDocumentType, StockPrintPaperFormat>
   paperFormat?: StockPrintPaperFormat
+}
+
+export type StockProductListFieldKey =
+  | 'code'
+  | 'barcode'
+  | 'skuCount'
+  | 'brand'
+  | 'groupName'
+  | 'unit'
+  | 'location'
+  | 'costPrice'
+  | 'suggestedRetailPrice'
+  | 'notes'
+
+export type StockProductVisibilityField =
+  | 'costPrice'
+  | 'suggestedRetailPrice'
+  | 'brand'
+  | 'location'
+  | 'notes'
+  | 'customFields'
+
+export interface StockPackageComponentInput {
+  productId: string
+  skuId?: string
+  quantity: number
+}
+
+export interface StockPackageComponent extends StockPackageComponentInput {
+  productName: string
+  skuName?: string
+  code?: string
+  unit?: string
+}
+
+export interface StockPackageTemplate {
+  packageId: string
+  packageCode: string
+  name: string
+  groupId?: string
+  groupName?: string
+  components: StockPackageComponent[]
+  costPrice?: number
+  retailPrice?: number
+}
+
+export interface StockPackageSelection {
+  packageId: string
+  quantity: number
+}
+
+export interface StockPackageRecordLine {
+  packageId: string
+  packageCode: string
+  packageName: string
+  groupName: string
+  quantity: number
+}
+
+export interface StockPackageInput {
+  name: string
+  packageCode?: string
+  groupId?: string
+  groupName?: string
+  components: StockPackageComponentInput[]
+  costPrice: number
+  retailPrice: number
 }
 
 export interface StockCheckSkuSnapshot {
@@ -424,6 +492,13 @@ export function updateStockInventoryItem(
   return callStock('updateInventoryItem', { productId, ...item }, tenantId)
 }
 
+export function delistStockInventoryItem(
+  tenantId: string,
+  productId: string,
+): Promise<{ item: InventoryItem }> {
+  return callStock('delistInventoryItem', { productId, confirmed: true }, tenantId)
+}
+
 export function addStockProductSku(
   tenantId: string,
   productId: string,
@@ -446,31 +521,63 @@ export function updateStockInventoryItemImage(
 
 export function listStockProductGroups(
   tenantId: string,
+  categoryType: 'product' | 'package' = 'product',
 ): Promise<{ groups: StockProductGroup[] }> {
-  return callStock('listProductGroups', {}, tenantId)
+  return callStock('listProductGroups', { categoryType }, tenantId)
 }
 
 export function createStockProductGroup(
   tenantId: string,
   name: string,
   parentId = '',
+  categoryType: 'product' | 'package' = 'product',
 ): Promise<{ group: StockProductGroup }> {
-  return callStock('createProductGroup', { name, parentId }, tenantId)
+  return callStock('createProductGroup', { name, parentId, categoryType }, tenantId)
 }
 
 export function updateStockProductGroup(
   tenantId: string,
   groupId: string,
   name: string,
+  categoryType: 'product' | 'package' = 'product',
 ): Promise<{ group: StockProductGroup }> {
-  return callStock('updateProductGroup', { groupId, name }, tenantId)
+  return callStock('updateProductGroup', { groupId, name, categoryType }, tenantId)
 }
 
 export function deleteStockProductGroup(
   tenantId: string,
   groupId: string,
+  categoryType: 'product' | 'package' = 'product',
 ): Promise<{ deleted: boolean }> {
-  return callStock('deleteProductGroup', { groupId }, tenantId)
+  return callStock('deleteProductGroup', { groupId, categoryType }, tenantId)
+}
+
+export function listStockPackages(
+  tenantId: string,
+): Promise<{ packages: StockPackageTemplate[] }> {
+  return callStock('listStockPackages', {}, tenantId)
+}
+
+export function getStockPackage(
+  tenantId: string,
+  packageId: string,
+): Promise<{ item: StockPackageTemplate }> {
+  return callStock('getStockPackage', { packageId }, tenantId)
+}
+
+export function createStockPackage(
+  tenantId: string,
+  item: StockPackageInput,
+): Promise<{ item: StockPackageTemplate }> {
+  return callStock('createStockPackage', { ...item }, tenantId)
+}
+
+export function updateStockPackage(
+  tenantId: string,
+  packageId: string,
+  item: StockPackageInput,
+): Promise<{ item: StockPackageTemplate }> {
+  return callStock('updateStockPackage', { packageId, ...item }, tenantId)
 }
 
 export function adjustStockInventoryItem(
@@ -616,6 +723,8 @@ export function createOutboundRecord(
     recorder: string
     recorderId: string
     items: OutboundRecordItem[]
+    trackingNumber?: string
+    packages?: StockPackageSelection[]
     imageFileIds: string[]
     notes: string
   },
@@ -652,6 +761,7 @@ interface StockRecordBase {
   createdAt: number
   imageFileIds?: string[]
   notes?: string
+  packages?: StockPackageRecordLine[]
 }
 
 export type StockRecord =
@@ -661,6 +771,7 @@ export type StockRecord =
   })
   | (StockRecordBase & {
     type: 'outbound'
+    trackingNumber?: string
     items: OutboundRecordItem[]
   })
   | (StockRecordBase & {
@@ -761,6 +872,36 @@ export function saveStockPrintSettings(
   settings: StockPrintSettings,
 ): Promise<{ settings: StockPrintSettings }> {
   return callStock('saveStockPrintSettings', { settings }, tenantId)
+}
+
+export function getStockProductListFields(
+  tenantId: string,
+): Promise<{ fields: StockProductListFieldKey[] }> {
+  return callStock('getStockProductListFields', {}, tenantId)
+}
+
+export function saveStockProductListFields(
+  tenantId: string,
+  fields: StockProductListFieldKey[],
+): Promise<{ fields: StockProductListFieldKey[] }> {
+  return callStock('saveStockProductListFields', { fields }, tenantId)
+}
+
+export function getStockProductVisibilitySettings(
+  tenantId: string,
+): Promise<{ hiddenFields: StockProductVisibilityField[] }> {
+  return callStock('getStockProductVisibilitySettings', {}, tenantId)
+}
+
+export function saveStockProductVisibilitySettings(
+  tenantId: string,
+  hiddenFields: StockProductVisibilityField[],
+): Promise<{ hiddenFields: StockProductVisibilityField[] }> {
+  return callStock(
+    'saveStockProductVisibilitySettings',
+    { hiddenFields },
+    tenantId,
+  )
 }
 
 export function listStockTransferRecords(

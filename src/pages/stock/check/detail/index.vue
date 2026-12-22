@@ -266,11 +266,18 @@ async function printStockCheck() {
       return
     }
     const printSettings = printSettingsResult.settings
-    const { documentCode, fileId } = await getStockDocumentMiniCode(
-      tenantId,
-      'stock-check',
-      stockCheck.checkId,
-    )
+    const paperFormat = printSettings.paperFormatByType.stockCheck
+    let documentCode = stockCheck.documentCode || ''
+    let fileId = ''
+    if (paperFormat === 'form-241x140' || !documentCode) {
+      const miniCode = await getStockDocumentMiniCode(
+        tenantId,
+        'stock-check',
+        stockCheck.checkId,
+      )
+      documentCode = miniCode.documentCode
+      fileId = miniCode.fileId
+    }
     const rows = stockCheck.items.flatMap((item) =>
       item.skus.map((sku, index) => {
         const count = countFor(item.productId, sku.skuId)
@@ -291,7 +298,7 @@ async function printStockCheck() {
         title: '库存盘点单',
         documentCode,
         date: formatTimestamp(stockCheck.createdAt),
-        paperFormat: printSettings.paperFormatByType.stockCheck,
+        paperFormat,
         metaRows: [
           { label: '单号', value: stockCheck.checkId },
           { label: '盘点日期', value: formatTimestamp(stockCheck.createdAt) },

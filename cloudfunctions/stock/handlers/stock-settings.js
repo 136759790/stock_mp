@@ -5,13 +5,100 @@ const {
   OPTION_COLLECTION,
   CONTACT_COLLECTION,
   WAREHOUSE_COLLECTION,
+  SETTING_COLLECTION,
   FIXED_STOCK_TYPES,
+  ensureCollection,
   success,
   failure,
   getCreatedByName
 } = require("../shared");
+const {
+  handleProductVisibilityAction,
+} = require("../product-visibility");
+
+const PRODUCT_LIST_FIELD_KEYS = [
+  "code",
+  "barcode",
+  "skuCount",
+  "brand",
+  "groupName",
+  "unit",
+  "location",
+  "costPrice",
+  "suggestedRetailPrice",
+  "notes",
+];
+const DEFAULT_PRODUCT_LIST_FIELDS = ["code", "skuCount"];
+
+function normalizeProductListFields(value) {
+  if (!Array.isArray(value)) return null;
+  const fields = value.filter(
+    (field, index) =>
+      typeof field === "string" &&
+      PRODUCT_LIST_FIELD_KEYS.includes(field) &&
+      value.indexOf(field) === index,
+  );
+  if (fields.length !== value.length) return null;
+  return fields;
+}
 
 async function handleStockSettingsAction({ action, event, openid, tenantId, member, data }) {
+  const visibilityResult = await handleProductVisibilityAction({
+    action,
+    tenantId,
+    member,
+    data,
+  });
+  if (visibilityResult !== null) return visibilityResult;
+
+  if (action === "getStockProductListFields") {
+    await ensureCollection(SETTING_COLLECTION);
+    const result = await db
+      .collection(SETTING_COLLECTION)
+      .where({ tenantId, key: "stock-product-list-fields" })
+      .limit(1)
+      .get();
+    return success({
+      fields:
+        normalizeProductListFields(result.data[0]?.value) ||
+        DEFAULT_PRODUCT_LIST_FIELDS,
+    });
+  }
+
+  if (action === "saveStockProductListFields") {
+    if (member.role !== "admin") {
+      return failure(403, "仅管理员可以设置商品列表字段");
+    }
+    const fields = normalizeProductListFields(data.fields);
+    if (!fields) {
+      return failure(400, "商品列表字段设置无效");
+    }
+
+    await ensureCollection(SETTING_COLLECTION);
+    const collection = db.collection(SETTING_COLLECTION);
+    const result = await collection
+      .where({ tenantId, key: "stock-product-list-fields" })
+      .limit(1)
+      .get();
+    const updatedAt = Date.now();
+    if (result.data[0]) {
+      await collection.doc(result.data[0]._id).update({
+        data: { value: fields, updatedAt },
+      });
+    } else {
+      await collection.add({
+        data: {
+          tenantId,
+          key: "stock-product-list-fields",
+          value: fields,
+          createdAt: updatedAt,
+          updatedAt,
+        },
+      });
+    }
+    return success({ fields }, "商品列表字段设置已保存");
+  }
+
   if (action === "listStockOptions") {
     const type = typeof data.type === "string" ? data.type.trim() : "";
     if (type === "inboundType") {

@@ -72,6 +72,7 @@ exports.main = async (event = {}) => {
       case "getInventoryItem":
       case "createInventoryItem":
       case "updateInventoryItem":
+      case "delistInventoryItem":
       case "addProductSku":
       case "listStockOptions":
       case "createStockOption":
@@ -93,6 +94,14 @@ exports.main = async (event = {}) => {
       case "getStockMiniCode":
       case "getStockPrintSettings":
       case "saveStockPrintSettings":
+      case "getStockProductListFields":
+      case "saveStockProductListFields":
+      case "getStockProductVisibilitySettings":
+      case "saveStockProductVisibilitySettings":
+      case "listStockPackages":
+      case "getStockPackage":
+      case "createStockPackage":
+      case "updateStockPackage":
       case "getPublicStockDocument":
       case "listStockApprovalTasks":
       case "approveStockApprovalTask":

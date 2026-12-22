@@ -15,14 +15,37 @@
         <van-cell title="记录人" :border="false" :value="recorderName" is-link
           @click="openOption('recorder')" />
       </van-cell-group>
+      <view v-if="!isPackageMode" class="tracking-field">
+        <text class="tracking-label">快递单号</text>
+        <view class="tracking-control">
+          <input class="tracking-input" :value="trackingNumber" maxlength="128"
+            placeholder="请输入或扫描快递单号" @input="handleTrackingNumberChange" />
+          <view class="tracking-scan-button" hover-class="tracking-scan-button--hover"
+            @click="scanTrackingNumber">
+            <van-icon name="scan" size="20px" color="#2563eb" />
+          </view>
+        </view>
+      </view>
     </view>
 
     <view class="detail-heading">
-      <text class="section-title">货物明细</text>
-      <text class="detail-count">{{ goods.length }} 种商品</text>
+      <text class="section-title">{{ isPackageMode ? '套餐明细' : '货物明细' }}</text>
+      <text class="detail-count">
+        {{ isPackageMode ? packageLines.length + ' 种套餐' : goods.length + ' 种商品' }}
+      </text>
     </view>
     <view class="panel-card">
-      <view class="detail-actions">
+      <view v-if="isPackageMode" class="detail-actions">
+        <view class="detail-action" hover-class="detail-action--hover" @click="scanAdd">
+          <van-icon name="scan" size="18px" color="#1f2937" />
+          <text>扫码包裹</text>
+        </view>
+        <view class="detail-action" hover-class="detail-action--hover" @click="openPackageSelect">
+          <van-icon name="plus" size="18px" color="#1f2937" />
+          <text>选择套餐</text>
+        </view>
+      </view>
+      <view v-else class="detail-actions">
         <view class="detail-action" hover-class="detail-action--hover" @click="scanAdd">
           <van-icon name="scan" size="18px" color="#1f2937" />
           <text>扫码添加</text>
@@ -33,7 +56,40 @@
         </view>
       </view>
 
-      <view v-if="goods.length === 0" class="goods-empty">
+      <view v-if="isPackageMode && packageLines.length === 0" class="goods-empty">
+        <text class="goods-empty-title">暂未添加套餐</text>
+        <text class="goods-empty-desc">可扫码包裹码，或点击“选择套餐”添加</text>
+      </view>
+      <view v-else-if="isPackageMode" class="goods-list">
+        <view
+          v-for="(packageLine, index) in packageLines"
+          :key="packageLine.packageId"
+          class="goods-row"
+          :class="{ 'has-divider': index < packageLines.length - 1 }"
+        >
+          <view class="goods-main">
+            <view class="goods-title-line">
+              <text class="goods-name">{{ packageLine.name }}</text>
+              <text v-if="packageLine.groupName" class="goods-sku-tag">{{ packageLine.groupName }}</text>
+            </view>
+            <text class="goods-code">包裹码：{{ packageLine.packageCode }}</text>
+            <text class="goods-code">{{ componentSummary(packageLine) }}</text>
+            <text v-if="packageLine.retailPrice !== undefined" class="goods-price">
+              零售价：¥{{ packageLine.retailPrice }}
+            </text>
+            <text v-if="isAdmin && packageLine.costPrice !== undefined" class="goods-price">
+              成本：¥{{ packageLine.costPrice }}
+            </text>
+          </view>
+          <view class="package-stepper">
+            <view class="package-step-button" @click="adjustSelectedPackage(packageLine.packageId, -1)">−</view>
+            <text class="package-step-value">{{ packageLine.quantity }} 套</text>
+            <view class="package-step-button package-step-button--add"
+              @click="adjustSelectedPackage(packageLine.packageId, 1)">＋</view>
+          </view>
+        </view>
+      </view>
+      <view v-else-if="goods.length === 0" class="goods-empty">
         <text class="goods-empty-title">暂未添加商品</text>
         <text class="goods-empty-desc">可扫码添加，或手动选择商品</text>
       </view>
@@ -80,8 +136,12 @@
 
     <view class="footer-bar">
       <view class="footer-summary">
-        <text class="footer-summary-title">合计 {{ totalQuantity }}</text>
-        <text class="footer-summary-sub">{{ goods.length }} 种商品</text>
+        <text class="footer-summary-title">
+          合计 {{ totalQuantity }} {{ isPackageMode ? '套' : '件' }}
+        </text>
+        <text class="footer-summary-sub">
+          {{ isPackageMode ? packageLines.length + ' 种套餐' : goods.length + ' 种商品' }}
+        </text>
       </view>
       <view class="save-button" :class="{ 'is-disabled': saving }" hover-class="save-button--hover" @click="save">
         <text>{{ saving ? '保存中...' : '保存出库' }}</text>
@@ -99,15 +159,21 @@ import {
   getStockCheckStatus,
   listStockContacts,
   listStockOptions,
+  listStockPackages,
+  type StockPackageTemplate,
   type OutboundRecordItem,
   type OutboundStrategy,
 } from '@/services/stock'
 import { listInventory } from '@/services/inventory'
 import { cloudService } from '@/services/CloudService'
+import type { InventoryItem } from '@/types/inventory'
 
 const OPTION_EVENT = 'stock:option-selected'
 const PRODUCTS_EVENT = 'stock:outbound-products-selected'
+const PACKAGES_EVENT = 'stock:outbound-packages-selected'
 const authStore = useAuthStore()
+const isAdmin = computed(() => authStore.currentTenant?.role === 'admin')
+const isPackageMode = ref(false)
 const date = ref(formatToday())
 const titleName = ref('销售出库')
 const customerName = ref('')
@@ -115,29 +181,54 @@ const warehouseName = ref('')
 const recorderName = ref(authStore.profileName || '微信用户')
 const recorderId = ref(authStore.user?.userId || '')
 const goods = ref<OutboundRecordItem[]>([])
+const packageLines = ref<Array<StockPackageTemplate & { quantity: number }>>([])
 const evidenceUrls = ref<string[]>([])
 const evidenceFileIds = ref<string[]>([])
 const notes = ref('')
+const trackingNumber = ref('')
 const saving = ref(false)
+let pendingProductSelection: { productId: string; skuId: string } | null = null
 
 const totalQuantity = computed(() =>
-  goods.value.reduce((total, item) => total + item.quantity, 0),
+  isPackageMode.value
+    ? packageLines.value.reduce((total, item) => total + item.quantity, 0)
+    : goods.value.reduce((total, item) => total + item.quantity, 0),
 )
 
-onLoad(() => {
+onLoad((options) => {
   uni.$on(OPTION_EVENT, handleOptionSelected)
   uni.$on(PRODUCTS_EVENT, handleProductsSelected)
-  void loadDefaultOptions()
+  uni.$on(PACKAGES_EVENT, handlePackagesSelected)
+  isPackageMode.value = options?.mode === 'package'
+  if (isPackageMode.value) {
+    titleName.value = '套餐出库'
+    uni.setNavigationBarTitle({ title: '套餐出库' })
+  }
+  const productId = typeof options?.productId === 'string' ? options.productId : ''
+  const skuId = typeof options?.skuId === 'string' ? options.skuId : ''
+  void initializePage(productId, skuId)
 })
 
 onUnload(() => {
   uni.$off(OPTION_EVENT, handleOptionSelected)
   uni.$off(PRODUCTS_EVENT, handleProductsSelected)
+  uni.$off(PACKAGES_EVENT, handlePackagesSelected)
 })
 
 function formatToday() {
   const now = new Date()
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
+}
+
+async function initializePage(productId: string, skuId: string) {
+  await loadDefaultOptions()
+  if (!productId) return
+  if (warehouseName.value) {
+    openProductSelect(productId, true, skuId)
+    return
+  }
+  pendingProductSelection = { productId, skuId }
+  uni.showToast({ title: '请先选择出货仓库，随后继续添加商品', icon: 'none' })
 }
 
 async function loadDefaultOptions() {
@@ -184,18 +275,27 @@ function handleOptionSelected(payload: {
         success: (result) => {
           if (result.confirm) {
             goods.value = []
+            packageLines.value = []
             warehouseName.value = payload.name || ''
           }
         },
       })
     } else {
       warehouseName.value = payload.name
+      openPendingProductSelection()
     }
   }
   if (payload.mode === 'recorder') {
     recorderName.value = payload.name
     recorderId.value = payload.recorderId || ''
   }
+}
+
+function openPendingProductSelection() {
+  if (!pendingProductSelection || !warehouseName.value) return
+  const { productId, skuId } = pendingProductSelection
+  pendingProductSelection = null
+  openProductSelect(productId, true, skuId)
 }
 
 function openProductSelect(productId = '', addOne = false, skuId = '') {
@@ -206,6 +306,79 @@ function openProductSelect(productId = '', addOne = false, skuId = '') {
   uni.navigateTo({
     url: `/pages/stock/outbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}&warehouse=${encodeURIComponent(warehouseName.value)}${productId ? `&productId=${encodeURIComponent(productId)}&addOne=${addOne ? '1' : '0'}${skuId ? `&skuId=${encodeURIComponent(skuId)}` : ''}` : ''}`,
   })
+}
+
+function openPackageSelect() {
+  if (!warehouseName.value) {
+    uni.showToast({ title: '请先选择出货仓库', icon: 'none' })
+    return
+  }
+  const selected = packageLines.value.map((item) => ({
+    packageId: item.packageId,
+    quantity: item.quantity,
+  }))
+  uni.navigateTo({
+    url: `/pages/stock/outbound/package-select/index?warehouse=${encodeURIComponent(warehouseName.value)}&selected=${encodeURIComponent(JSON.stringify(selected))}`,
+  })
+}
+
+function handlePackagesSelected(
+  items: Array<StockPackageTemplate & { quantity: number }>,
+) {
+  packageLines.value = items.map((item) => ({ ...item }))
+  syncPackageGoods()
+}
+
+function syncPackageGoods() {
+  const expanded = new Map<string, OutboundRecordItem>()
+  for (const packageLine of packageLines.value) {
+    for (const component of packageLine.components) {
+      const key = `${component.productId}::${component.skuId || ''}`
+      const quantity = component.quantity * packageLine.quantity
+      const existing = expanded.get(key)
+      if (existing) {
+        existing.quantity += quantity
+      } else {
+        expanded.set(key, {
+          productId: component.productId,
+          ...(component.skuId ? { skuId: component.skuId } : {}),
+          ...(component.skuName ? { skuName: component.skuName } : {}),
+          name: component.productName,
+          code: component.code || '',
+          unit: component.unit || '',
+          quantity,
+          outboundStrategy: 'fifo',
+        })
+      }
+    }
+  }
+  goods.value = [...expanded.values()]
+}
+
+function componentSummary(item: StockPackageTemplate) {
+  return item.components
+    .map((component) =>
+      `${component.productName}${component.skuName ? `(${component.skuName})` : ''} × ${component.quantity}`,
+    )
+    .join('、')
+}
+
+function adjustSelectedPackage(packageId: string, delta: number) {
+  if (delta > 0) {
+    openPackageSelect()
+    return
+  }
+  const target = packageLines.value.find((item) => item.packageId === packageId)
+  if (!target) return
+  const next = target.quantity + delta
+  if (next <= 0) {
+    packageLines.value = packageLines.value.filter((item) => item.packageId !== packageId)
+  } else {
+    packageLines.value = packageLines.value.map((item) =>
+      item.packageId === packageId ? { ...item, quantity: next } : item,
+    )
+  }
+  syncPackageGoods()
 }
 
 function handleProductsSelected(items: OutboundRecordItem[]) {
@@ -221,6 +394,10 @@ function strategyLabel(strategy?: OutboundStrategy) {
 async function scanAdd() {
   if (!warehouseName.value) {
     uni.showToast({ title: '请先选择出货仓库', icon: 'none' })
+    return
+  }
+  if (isPackageMode.value) {
+    scanPackage()
     return
   }
   uni.scanCode({
@@ -261,8 +438,118 @@ async function scanAdd() {
   })
 }
 
+function scanPackage() {
+  uni.scanCode({
+    onlyFromCamera: false,
+    scanType: ['barCode', 'qrCode'],
+    success: async (result) => {
+      const packageCode = result.result.trim()
+      const tenantId = authStore.currentTenant?.tenantId
+      if (!tenantId) return
+      try {
+        const [packageResult, inventory] = await Promise.all([
+          listStockPackages(tenantId),
+          listInventory(tenantId, warehouseName.value),
+        ])
+        const matched = packageResult.packages.find(
+          (item) => item.packageCode === packageCode,
+        )
+        if (!matched) {
+          uni.showToast({ title: '未找到该包裹码', icon: 'none' })
+          return
+        }
+        const available = getAvailablePackageCount(matched, inventory)
+        const selected = packageLines.value.find(
+          (item) => item.packageId === matched.packageId,
+        )?.quantity || 0
+        if (selected >= available) {
+          uni.showToast({ title: '套餐组成商品库存不足', icon: 'none' })
+          return
+        }
+        packageLines.value = packageLines.value.some(
+          (item) => item.packageId === matched.packageId,
+        )
+          ? packageLines.value.map((item) =>
+              item.packageId === matched.packageId
+                ? { ...item, quantity: item.quantity + 1 }
+                : item,
+            )
+          : [...packageLines.value, { ...matched, quantity: 1 }]
+        syncPackageGoods()
+      } catch (error) {
+        uni.showToast({
+          title: error instanceof Error ? error.message : '扫描包裹失败',
+          icon: 'none',
+        })
+      }
+    },
+    fail: (error) => {
+      if (!error.errMsg?.toLowerCase().includes('cancel')) {
+        uni.showToast({ title: '扫码失败，请重试', icon: 'none' })
+      }
+    },
+  })
+}
+
+function getAvailablePackageCount(
+  item: StockPackageTemplate,
+  inventory: InventoryItem[],
+) {
+  if (!item.components.length) return 0
+  let available = Number.MAX_SAFE_INTEGER
+  for (const component of item.components) {
+    const product = inventory.find((entry) => entry._id === component.productId)
+    if (!product) return 0
+    let stock = Number(product.quantity || 0)
+    if (product.skus?.length) {
+      const sku = component.skuId
+        ? product.skus.find((entry) => entry.skuId === component.skuId)
+        : product.skus.length === 1
+          ? product.skus[0]
+          : undefined
+      if (!sku) return 0
+      stock = Number(sku.quantity || 0)
+    }
+    available = Math.min(available, Math.floor(stock / component.quantity))
+  }
+  return Number.isFinite(available) ? available : 0
+}
+
 function handleNotesChange(event: { detail?: string | { value?: string } }) {
   notes.value = typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
+}
+
+function handleTrackingNumberChange(event: Event) {
+  const detail = (event as Event & { detail?: { value?: string } }).detail
+  if (typeof detail?.value === 'string') {
+    trackingNumber.value = detail.value
+    return
+  }
+  trackingNumber.value = (event.target as HTMLInputElement | null)?.value ?? ''
+}
+
+function scanTrackingNumber() {
+  uni.scanCode({
+    onlyFromCamera: false,
+    scanType: ['barCode', 'qrCode'],
+    success: (result) => {
+      const value = result.result.trim()
+      if (!value) {
+        uni.showToast({ title: '未识别到快递单号', icon: 'none' })
+        return
+      }
+      if (value.length > 128) {
+        uni.showToast({ title: '快递单号不能超过 128 个字符', icon: 'none' })
+        return
+      }
+      trackingNumber.value = value
+    },
+    fail: (error) => {
+      if (!error.errMsg?.toLowerCase().includes('cancel')) {
+        uni.showToast({ title: '扫描快递单号失败，请重试', icon: 'none' })
+      }
+    },
+  })
 }
 
 function chooseEvidence() {
@@ -293,8 +580,8 @@ async function save() {
     uni.showToast({ title: '请选择出货仓库', icon: 'none' })
     return
   }
-  if (goods.value.length === 0) {
-    uni.showToast({ title: '请至少添加一个商品', icon: 'none' })
+  if (isPackageMode.value ? packageLines.value.length === 0 : goods.value.length === 0) {
+    uni.showToast({ title: isPackageMode.value ? '请至少添加一个套餐' : '请至少添加一个商品', icon: 'none' })
     return
   }
   const tenantId = authStore.currentTenant?.tenantId
@@ -331,6 +618,17 @@ async function save() {
       recorder: recorderName.value,
       recorderId: recorderId.value,
       items: goods.value.map((item) => ({ ...item })),
+      ...(isPackageMode.value
+        ? {
+            packages: packageLines.value.map((item) => ({
+              packageId: item.packageId,
+              quantity: item.quantity,
+            })),
+          }
+        : {}),
+      ...(!isPackageMode.value && trackingNumber.value.trim()
+        ? { trackingNumber: trackingNumber.value.trim() }
+        : {}),
       imageFileIds: evidenceFileIds.value,
       notes: notes.value,
     })
@@ -354,8 +652,9 @@ async function save() {
       ['date', date.value],
       ['warehouse', warehouseName.value],
       ['supplier', customerName.value],
-      ['count', String(goods.value.length)],
-      ['total', String(goods.value.reduce((total, item) => total + item.quantity, 0))],
+      ['count', String(isPackageMode.value ? packageLines.value.length : goods.value.length)],
+      ['total', String(totalQuantity.value)],
+      ...(isPackageMode.value ? [['packageMode', '1']] : []),
     ].map(([key, value]) => `${key}=${encodeURIComponent(value)}`).join('&')
     uni.reLaunch({ url: `/pages/stock/success/index?${successParams}` })
   } catch (error) {
@@ -375,6 +674,12 @@ async function save() {
 }
 .section-title { display: block; margin: 0 4rpx 12rpx; color: #1f2937; font-size: 28rpx; font-weight: 700; }
 .panel-card { overflow: hidden; margin-bottom: 20rpx; border: 1rpx solid #ebedf0; border-radius: 18rpx; background: #fff; }
+.tracking-field { padding: 18rpx 24rpx; border-top: 1rpx solid #f0f1f3; }
+.tracking-label { display: block; margin-bottom: 10rpx; color: #1f2937; font-size: 24rpx; font-weight: 600; }
+.tracking-control { display: flex; align-items: center; gap: 12rpx; }
+.tracking-input { flex: 1; min-width: 0; height: 66rpx; color: #1f2937; font-size: 25rpx; }
+.tracking-scan-button { width: 60rpx; height: 60rpx; border-radius: 12rpx; background: #eff6ff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.tracking-scan-button--hover { background: #dbeafe; }
 .detail-heading { display: flex; align-items: center; justify-content: space-between; margin-top: 8rpx; }
 .detail-heading .section-title { margin-bottom: 12rpx; }
 .detail-count { margin: 0 4rpx 12rpx; color: #8b929c; font-size: 22rpx; }

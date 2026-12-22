@@ -40,6 +40,15 @@
             {{ record.sourceWarehouse || record.warehouse || '未设置' }} → {{ record.destinationWarehouse || '未设置' }}
           </text>
         </view>
+        <view v-if="record.type === 'outbound' && record.trackingNumber" class="info-row">
+          <text class="info-label">快递单号</text>
+          <view class="tracking-action" hover-class="tracking-action--hover" @click="openTrackingQuery">
+            <view class="tracking-copy">
+              <text class="tracking-number">{{ record.trackingNumber }}</text>
+            </view>
+            <van-icon name="arrow" size="14px" color="#1684fc" />
+          </view>
+        </view>
         <view class="info-row">
           <text class="info-label">记录人</text>
           <text class="info-value">{{ record.recorder || '未设置' }}</text>
@@ -47,6 +56,21 @@
         <view class="info-row">
           <text class="info-label">创建时间</text>
           <text class="info-value">{{ formatTimestamp(record.createdAt) }}</text>
+        </view>
+      </view>
+
+      <view v-if="record.type === 'outbound' && record.packages?.length" class="section-card">
+        <view class="section-header">
+          <text class="section-title">套餐明细</text>
+          <text class="section-count">{{ record.packages.length }} 种</text>
+        </view>
+        <view v-for="(packageLine, index) in record.packages" :key="packageLine.packageId"
+          class="package-record-row" :class="{ 'has-divider': index < record.packages.length - 1 }">
+          <view class="package-record-copy">
+            <text class="package-record-name">{{ packageLine.packageName }}</text>
+            <text class="package-record-code">包裹码：{{ packageLine.packageCode || '未设置' }}</text>
+          </view>
+          <text class="package-record-quantity">{{ packageLine.quantity }} 套</text>
         </view>
       </view>
 
@@ -361,6 +385,23 @@ function outboundStrategyLabel(strategy?: OutboundStrategy) {
   return '先进先出'
 }
 
+function openTrackingQuery() {
+  if (record.value?.type !== 'outbound' || !record.value.trackingNumber) return
+  const trackingNumber = record.value.trackingNumber.trim()
+  if (!trackingNumber) return
+
+  uni.navigateToMiniProgram({
+    appId: 'wx6885acbedba59c14',
+    path: `pages/result/result?nu=${encodeURIComponent(trackingNumber)}&querysource=third_xcx`,
+    fail: (error) => {
+      if (!error.errMsg?.toLowerCase().includes('cancel')) {
+        console.error('打开快递100查询失败', error)
+        uni.showToast({ title: '无法打开快递100，请稍后重试', icon: 'none' })
+      }
+    },
+  })
+}
+
 function formatTimestamp(timestamp: number) {
   if (!timestamp) return '未记录'
   const value = new Date(timestamp)
@@ -388,6 +429,11 @@ function summaryText() {
       : ''
     return `- ${item.name}${sku} × ${item.quantity}${unit}${allocations}`
   })
+  const packageLines = record.value.type === 'outbound'
+    ? (record.value.packages || []).map(
+        (item) => `- 套餐：${item.packageName} × ${item.quantity} 套（${item.packageCode || '无包裹码'}）`,
+      )
+    : []
   return [
     `${typeLabel}单据：${record.value.title}`,
     `单号：${record.value.recordId}`,
@@ -399,6 +445,10 @@ function summaryText() {
           `仓库：${record.value.warehouse || '未设置'}`,
         ]),
     `记录人：${record.value.recorder || '未设置'}`,
+    record.value.type === 'outbound' && record.value.trackingNumber
+      ? `快递单号：${record.value.trackingNumber}`
+      : '',
+    ...packageLines,
     ...itemLines,
     record.value.notes ? `备注：${record.value.notes}` : '',
   ].filter(Boolean).join('\n')
@@ -627,11 +677,18 @@ async function exportAndOpenPdf() {
       return
     }
     const printSettings = printSettingsResult.settings
-    const { documentCode, fileId } = await getStockDocumentMiniCode(
-      tenantId,
-      'stock-record',
-      currentRecord.recordId,
-    )
+    const paperFormat = printSettings.paperFormatByType[currentRecord.type]
+    let documentCode = currentRecord.documentCode || ''
+    let fileId = ''
+    if (paperFormat === 'form-241x140' || !documentCode) {
+      const miniCode = await getStockDocumentMiniCode(
+        tenantId,
+        'stock-record',
+        currentRecord.recordId,
+      )
+      documentCode = miniCode.documentCode
+      fileId = miniCode.fileId
+    }
     const typeLabel =
       currentRecord.type === 'inbound'
         ? '入库单'
@@ -676,7 +733,7 @@ async function exportAndOpenPdf() {
         title: typeLabel,
         documentCode,
         date: currentRecord.date || '',
-        paperFormat: printSettings.paperFormatByType[currentRecord.type],
+        paperFormat,
         metaRows: [
           { label: '单号', value: currentRecord.recordId },
           { label: '日期', value: currentRecord.date || '未设置' },
@@ -684,6 +741,17 @@ async function exportAndOpenPdf() {
           { label: '往来信息', value: counterparty },
           { label: '记录人', value: currentRecord.recorder || '未设置' },
           { label: '创建时间', value: formatTimestamp(currentRecord.createdAt) },
+          ...(currentRecord.type === 'outbound' && currentRecord.trackingNumber
+            ? [{ label: '快递单号', value: currentRecord.trackingNumber }]
+            : []),
+          ...(currentRecord.type === 'outbound' && currentRecord.packages?.length
+            ? [{
+                label: '套餐明细',
+                value: currentRecord.packages
+                  .map((item) => `${item.packageName} × ${item.quantity}`)
+                  .join('、'),
+              }]
+            : []),
         ],
         columns: [
           { label: '序号', weight: 5 },
@@ -915,8 +983,82 @@ function revokeShare() {
   word-break: break-all;
 }
 
+.tracking-action {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10rpx;
+  padding: 8rpx 12rpx;
+  border-radius: 10rpx;
+  background: #eff6ff;
+}
+
+.tracking-action--hover {
+  background: #dbeafe;
+}
+
+.tracking-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5rpx;
+}
+
+.tracking-number {
+  color: #1d4ed8;
+  font-size: 24rpx;
+  text-align: right;
+  text-decoration: underline;
+  word-break: break-all;
+}
+
+.tracking-hint {
+  color: #1684fc;
+  font-size: 20rpx;
+}
+
 .section-header {
   margin-bottom: 8rpx;
+}
+
+.package-record-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding: 18rpx 0;
+}
+
+.package-record-row.has-divider {
+  border-bottom: 1rpx solid #f0f1f3;
+}
+
+.package-record-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6rpx;
+}
+
+.package-record-name {
+  color: #1f2937;
+  font-size: 25rpx;
+  font-weight: 600;
+}
+
+.package-record-code {
+  color: #8b929c;
+  font-size: 21rpx;
+}
+
+.package-record-quantity {
+  flex-shrink: 0;
+  color: #1f2937;
+  font-size: 24rpx;
+  font-weight: 600;
 }
 
 .item-card {

@@ -29,6 +29,7 @@
         "usingComponents": {
           "van-action-sheet": "/wxcomponents/vant/action-sheet/index",
           "van-button": "/wxcomponents/vant/button/index",
+          "van-popup": "/wxcomponents/vant/popup/index",
           "van-search": "/wxcomponents/vant/search/index",
           "van-icon": "/wxcomponents/vant/icon/index"
         }
@@ -123,7 +124,7 @@
     {
       "path": "pages/operations/index",
       "style": {
-        "navigationBarTitleText": "单据",
+        "navigationBarTitleText": "库存流水",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8"
@@ -140,6 +141,15 @@
           "van-action-sheet": "/wxcomponents/vant/action-sheet/index",
           "van-icon": "/wxcomponents/vant/icon/index"
         }
+      }
+    },
+    {
+      "path": "pages/stock/records/index",
+      "style": {
+        "navigationBarTitleText": "单据记录",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
       }
     },
     {
@@ -196,6 +206,46 @@
           "van-cell-group": "/wxcomponents/vant/cell-group/index",
           "van-field": "/wxcomponents/vant/field/index",
           "van-icon": "/wxcomponents/vant/icon/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/outbound/package-select/index",
+      "style": {
+        "navigationBarTitleText": "选择套餐",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-loading": "/wxcomponents/vant/loading/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/outbound/package-product-select/index",
+      "style": {
+        "navigationBarTitleText": "选择套餐商品",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/outbound/package-edit/index",
+      "style": {
+        "navigationBarTitleText": "新增套餐",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index"
         }
       }
     },
@@ -361,6 +411,18 @@
       }
     },
     {
+      "path": "pages/profile/product-visibility/index",
+      "style": {
+        "navigationBarTitleText": "员工商品信息可见范围",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-loading": "/wxcomponents/vant/loading/index"
+        }
+      }
+    },
+    {
       "path": "pages/profile/approval-settings/index",
       "style": {
         "navigationBarTitleText": "流程设置",
@@ -521,7 +583,7 @@
         "pagePath": "pages/operations/index",
         "iconPath": "static/tabbar/operations.png",
         "selectedIconPath": "static/tabbar/operations-active.png",
-        "text": "单据"
+        "text": "库存流水"
       },
       {
         "pagePath": "pages/profile/index",

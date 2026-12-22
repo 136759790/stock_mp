@@ -19,6 +19,21 @@
         </view>
         <van-icon name="arrow" size="16px" color="#a1a7b0" />
       </view>
+      <view
+        v-if="isAdmin"
+        class="menu-row menu-row--divider"
+        hover-class="menu-row--hover"
+        @click="openProductVisibility"
+      >
+        <view class="menu-icon">
+          <van-icon name="eye-o" size="22px" color="#1f2937" />
+        </view>
+        <view class="menu-copy">
+          <text class="menu-title">员工商品信息可见范围</text>
+          <text class="menu-description">设置员工可查看的商品资料字段</text>
+        </view>
+        <van-icon name="arrow" size="16px" color="#a1a7b0" />
+      </view>
     </view>
 
     <view class="section-heading">
@@ -40,8 +55,19 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
+import { useAuthStore } from '@/stores/auth'
+
+const authStore = useAuthStore()
+const isAdmin = computed(() => authStore.currentTenant?.role === 'admin')
+
 function openProductGroups() {
   uni.navigateTo({ url: '/pages/product/category/index?mode=manage' })
+}
+
+function openProductVisibility() {
+  if (!isAdmin.value) return
+  uni.navigateTo({ url: '/pages/profile/product-visibility/index' })
 }
 
 function openApprovalSettings() {
@@ -102,6 +128,10 @@ function openApprovalSettings() {
   min-height: 112rpx;
   align-items: center;
   gap: 18rpx;
+}
+
+.menu-row--divider {
+  border-top: 1rpx solid #f1f3f6;
 }
 
 .menu-row--hover {
