@@ -107,6 +107,7 @@ async function buildStages(tenantId, flow, submitterOpenid) {
     ...(customRoleResult.data || []).map((role) => [role.value, role.label]),
   ]);
   const stages = [];
+  let allStagesAreSubmitterOnly = true;
 
   for (const configuredStage of flow.stages) {
     const role =
@@ -122,16 +123,18 @@ async function buildStages(tenantId, flow, submitterOpenid) {
       .where({ tenantId, status: "active", role })
       .limit(100)
       .get();
-    const approverIds = [...new Set(
+    const memberOpenids = [...new Set(
       (memberResult.data || [])
         .map((member) => member.openid)
-        .filter((approverOpenid) => approverOpenid && approverOpenid !== submitterOpenid),
+        .filter(Boolean),
     )];
-    if (!approverIds.length) {
-      return {
-        error: "提交人不能自审",
-      };
+    if (!memberOpenids.length) {
+      return { error: "审批角色没有成员" };
     }
+    const approverIds = memberOpenids.filter(
+      (approverOpenid) => approverOpenid !== submitterOpenid,
+    );
+    if (approverIds.length > 0) allStagesAreSubmitterOnly = false;
     stages.push({
       role,
       roleLabel: roleLabels.get(role),
@@ -139,6 +142,10 @@ async function buildStages(tenantId, flow, submitterOpenid) {
       approverIds,
       approvedBy: [],
     });
+  }
+  if (allStagesAreSubmitterOnly) return { directSubmission: true };
+  if (stages.some((stage) => stage.approverIds.length === 0)) {
+    return { error: "提交人不能自审" };
   }
   return { stages };
 }
@@ -163,6 +170,7 @@ async function createPendingTask({ tenantId, openid, data }) {
     return failure(400, "审批单据内容过大");
   }
   const stageResult = await buildStages(tenantId, data.flow, openid);
+  if (stageResult.directSubmission) return null;
   if (stageResult.error) return failure(400, stageResult.error);
 
   await ensureCollection(APPROVAL_COLLECTION);
@@ -325,7 +333,12 @@ async function recoverProcessingTask(task) {
   return { ...task, status: "pending", updatedAt: now };
 }
 
-async function listPendingTasks({ tenantId, openid, member }) {
+async function listPendingTasks({
+  tenantId,
+  openid,
+  member,
+  includeSubmittedPayload = false,
+}) {
   await ensureCollection(APPROVAL_COLLECTION);
   const result = await db
     .collection(APPROVAL_COLLECTION)
@@ -370,6 +383,9 @@ async function listPendingTasks({ tenantId, openid, member }) {
       currentStage: task.currentStage || 0,
       stageCount: Array.isArray(task.stages) ? task.stages.length : 0,
       lastError: task.lastError || "",
+      ...(includeSubmittedPayload
+        ? { type: task.type, payload: task.payload }
+        : {}),
     }));
   return success({ tasks, submittedTasks }, "待审批单据加载成功");
 }
@@ -603,7 +619,12 @@ async function handleStockApprovalAction(context) {
     return createPendingTask({ tenantId, openid, data });
   }
   if (action === "listStockApprovalTasks") {
-    return listPendingTasks({ tenantId, openid, member });
+    return listPendingTasks({
+      tenantId,
+      openid,
+      member,
+      includeSubmittedPayload: data.includeSubmittedPayload === true,
+    });
   }
   if (action === "approveStockApprovalTask" || action === "rejectStockApprovalTask") {
     const taskId = typeof data.taskId === "string" ? data.taskId.trim() : "";

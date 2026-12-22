@@ -106,7 +106,6 @@
           </view>
           <view class="goods-selection">
             <text class="goods-quantity">{{ goodsItem.quantity }} 件</text>
-            <text class="goods-strategy">{{ strategyLabel(goodsItem.outboundStrategy) }}</text>
           </view>
         </view>
       </view>
@@ -585,18 +584,22 @@ async function save() {
     return
   }
   const tenantId = authStore.currentTenant?.tenantId
-  if (!tenantId) return
-  const checkStatus = await getStockCheckStatus(tenantId, {
-    warehouse: warehouseName.value,
-    productIds: goods.value.map((item) => item.productId),
-  })
-  if (checkStatus.check) {
-    uni.showToast({ title: `商品正在${checkStatus.check.warehouse}盘点，暂不能出库`, icon: 'none' })
+  if (!tenantId) {
+    uni.showToast({ title: '请先选择工作空间', icon: 'none' })
     return
   }
 
   saving.value = true
   try {
+    const checkStatus = await getStockCheckStatus(tenantId, {
+      warehouse: warehouseName.value,
+      productIds: goods.value.map((item) => item.productId),
+    })
+    if (checkStatus.check) {
+      uni.showToast({ title: `商品正在${checkStatus.check.warehouse}盘点，暂不能出库`, icon: 'none' })
+      return
+    }
+
     evidenceFileIds.value = []
     for (let index = 0; index < evidenceUrls.value.length; index += 1) {
       const fileUrl = evidenceUrls.value[index]
@@ -701,7 +704,11 @@ async function save() {
 .goods-row--hover { background: #f9fafb; }
 .goods-selection { display: flex; flex-direction: column; align-items: flex-end; gap: 6rpx; flex-shrink: 0; }
 .goods-quantity { color: #1f2937; font-size: 24rpx; font-weight: 700; }
-.goods-strategy { color: #8b929c; font-size: 20rpx; }
+.goods-price { color: #6b7280; font-size: 20rpx; line-height: 1.35; }
+.package-stepper { display: flex; flex-shrink: 0; align-items: center; gap: 8rpx; }
+.package-step-button { display: flex; width: 40rpx; height: 40rpx; align-items: center; justify-content: center; border-radius: 8rpx; background: #f3f4f6; color: #4b5563; font-size: 22rpx; line-height: 1; }
+.package-step-button--add { background: #eff6ff; color: #2563eb; }
+.package-step-value { min-width: 54rpx; color: #1f2937; font-size: 20rpx; text-align: center; }
 .image-section { padding: 20rpx 24rpx; border-bottom: 1rpx solid #f0f1f3; }
 .field-label { display: block; margin-bottom: 14rpx; color: #1f2937; font-size: 26rpx; font-weight: 600; }
 .image-grid { display: flex; flex-wrap: wrap; gap: 12rpx; }

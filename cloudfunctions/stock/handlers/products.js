@@ -6,7 +6,7 @@ const {
   _,
   ITEM_COLLECTION,
   GROUP_COLLECTION,
-  SETTING_COLLECTION,
+  PACKAGE_COLLECTION,
   BATCH_COLLECTION,
   createSkuId,
   isBarcodeTaken,
@@ -372,13 +372,13 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       );
       productCount = productIds.length;
     } else {
-      const packageSettings = await db
-        .collection(SETTING_COLLECTION)
-        .where({ tenantId, key: "stock-package-template" })
+      const packages = await db
+        .collection(PACKAGE_COLLECTION)
+        .where({ tenantId })
         .limit(100)
         .get();
-      packageCount = packageSettings.data.filter(
-        (setting) => setting.value && setting.value.groupId === groupId,
+      packageCount = packages.data.filter(
+        (item) => item.value && item.value.groupId === groupId,
       ).length;
     }
     if (childCount > 0 || productCount > 0 || packageCount > 0) {

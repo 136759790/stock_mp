@@ -192,7 +192,7 @@ function isPrintJob(value: unknown): value is PrintJob {
     return false
   }
   const document = value.document
-  return (
+  if (
     typeof document === 'object' &&
     document !== null &&
     'title' in document &&
@@ -207,9 +207,14 @@ function isPrintJob(value: unknown): value is PrintJob {
     Array.isArray(document.columns) &&
     'rows' in document &&
     Array.isArray(document.rows) &&
-    typeof value.miniCodeFileId === 'string' &&
-    value.miniCodeFileId.startsWith('cloud://')
-  )
+    typeof value.miniCodeFileId === 'string'
+  ) {
+    if (document.paperFormat === 'form-241x140') {
+      return value.miniCodeFileId.startsWith('cloud://')
+    }
+    return value.miniCodeFileId === '' || value.miniCodeFileId.startsWith('cloud://')
+  }
+  return false
 }
 
 async function generateAndOpenPdf() {
@@ -275,9 +280,12 @@ async function startPrinting() {
       uni.navigateBack()
     }, 500)
   } catch (error) {
-    console.error('蓝牙热敏打印失败，改用 PDF', error)
-    uni.showToast({ title: '蓝牙连接失败，正在打开 PDF', icon: 'none' })
-    await generateAndOpenPdf()
+    console.error('蓝牙热敏打印失败', error)
+    loading.value = false
+    errorMessage.value =
+      error instanceof Error
+        ? `蓝牙打印失败：${error.message}`
+        : '蓝牙打印失败，请检查打印机连接'
   }
 }
 
@@ -413,58 +421,79 @@ async function sendToBluetoothPrinter(data: Uint8Array) {
   const runtime = (globalThis as GlobalWithWechat).wx
   if (!runtime) throw new Error('当前微信环境不支持蓝牙打印')
 
-  loadingMessage.value = '正在搜索附近的 BLE 打印机...'
   await callWechatApi((callbacks) => runtime.openBluetoothAdapter(callbacks))
-  await callWechatApi((callbacks) =>
-    runtime.startBluetoothDevicesDiscovery({
-      allowDuplicatesKey: false,
-      ...callbacks,
-    }),
-  )
-  await new Promise((resolve) => setTimeout(resolve, 3000))
-
-  let devices: WechatBluetoothDevice[] = []
-  try {
-    devices = (await callWechatApi<{ devices: WechatBluetoothDevice[] }>((callbacks) =>
-      runtime.getBluetoothDevices(callbacks),
-    )).devices
-  } finally {
-    try {
-      await callWechatApi((callbacks) =>
-        runtime.stopBluetoothDevicesDiscovery(callbacks),
-      )
-    } catch (error) {
-      console.warn('停止蓝牙设备搜索失败', error)
+  const configured = uni.getStorageSync('stock-printer-device') as unknown
+  const configuredDeviceId =
+    typeof configured === 'object'
+    && configured !== null
+    && typeof (configured as { deviceId?: unknown }).deviceId === 'string'
+      ? (configured as { deviceId: string }).deviceId
+      : ''
+  let selectedDevice: WechatBluetoothDevice | undefined
+  if (configuredDeviceId) {
+    selectedDevice = {
+      deviceId: configuredDeviceId,
+      name: typeof (configured as { name?: unknown }).name === 'string'
+        ? (configured as { name: string }).name
+        : '已保存打印机',
     }
-  }
-  const availableDevices = devices.filter((device) => device.deviceId)
-  if (!availableDevices.length) {
-    throw new Error('未发现 BLE 打印机')
-  }
-
-  const selection = await uni.showActionSheet({
-    itemList: availableDevices.map(
-      (device) => device.name || device.localName || device.deviceId,
-    ),
-    alertText: '选择 BLE 热敏打印机',
-  })
-  const selectedDevice = availableDevices[selection.tapIndex]
-  if (!selectedDevice) throw new Error('未选择蓝牙打印机')
-
-  let connected = false
-  try {
+  } else {
+    loadingMessage.value = '正在搜索附近的 BLE 打印机...'
     await callWechatApi((callbacks) =>
-      runtime.createBLEConnection({
-        deviceId: selectedDevice.deviceId,
-        timeout: 10000,
+      runtime.startBluetoothDevicesDiscovery({
+        allowDuplicatesKey: false,
         ...callbacks,
       }),
     )
-    connected = true
+    await new Promise((resolve) => setTimeout(resolve, 3000))
+    let devices: WechatBluetoothDevice[] = []
+    try {
+      devices = (await callWechatApi<{ devices: WechatBluetoothDevice[] }>((callbacks) =>
+        runtime.getBluetoothDevices(callbacks),
+      )).devices
+    } finally {
+      try {
+        await callWechatApi((callbacks) => runtime.stopBluetoothDevicesDiscovery(callbacks))
+      } catch (error) {
+        console.warn('停止蓝牙设备搜索失败', error)
+      }
+    }
+    const availableDevices = devices.filter((device) => device.deviceId)
+    if (!availableDevices.length) throw new Error('未发现 BLE 打印机')
+    const selection = await uni.showActionSheet({
+      itemList: availableDevices.map(
+        (device) => device.name || device.localName || device.deviceId,
+      ),
+      alertText: '选择 BLE 热敏打印机',
+    })
+    selectedDevice = availableDevices[selection.tapIndex]
+  }
+  if (!selectedDevice) throw new Error('未选择蓝牙打印机')
+
+  let shouldCloseConnection = false
+  try {
+    try {
+      await callWechatApi((callbacks) =>
+        runtime.createBLEConnection({
+          deviceId: selectedDevice.deviceId,
+          timeout: 10000,
+          ...callbacks,
+        }),
+      )
+      shouldCloseConnection = true
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!/already\s*(connect|connected)|已连接/i.test(message)) throw error
+      console.info('打印机已处于连接状态，继续使用现有连接')
+    }
     const characteristic = await findWritableCharacteristic(
       runtime,
       selectedDevice.deviceId,
     )
+    uni.setStorageSync('stock-printer-device', {
+      deviceId: selectedDevice.deviceId,
+      name: selectedDevice.name || selectedDevice.localName || '已保存打印机',
+    })
     loadingMessage.value = '正在向热敏打印机发送单据...'
     let chunkSize = 20
     try {
@@ -499,7 +528,7 @@ async function sendToBluetoothPrinter(data: Uint8Array) {
     }
     await new Promise((resolve) => setTimeout(resolve, 500))
   } finally {
-    if (connected) {
+    if (shouldCloseConnection) {
       try {
         await callWechatApi((callbacks) =>
           runtime.closeBLEConnection({
@@ -708,6 +737,65 @@ function drawReceiptPage(
   drawReceiptRule(context, margin, y, width - margin)
   y += 8
 
+  if (document.title === '入库单' || document.title === '出库单') {
+    const tableWidth = textWidth
+    const nameWidth = tableWidth * 0.52
+    const specWidth = tableWidth * 0.28
+    const qtyWidth = tableWidth - nameWidth - specWidth
+    const tableFont = layout.bodyFont
+    const rowHeight = tableFont + 16
+    const nameChars = Math.max(4, Math.floor((nameWidth - 4) / tableFont))
+
+    context.setFillStyle('#111827')
+    context.setFontSize(tableFont)
+    context.setTextAlign('left')
+    context.fillText('名称', margin, y, nameWidth)
+    context.fillText('规格', margin + nameWidth, y, specWidth)
+    context.fillText('数量', margin + nameWidth + specWidth, y, qtyWidth)
+    y += rowHeight
+    drawReceiptRule(context, margin, y, width - margin)
+    y += 8
+
+    document.rows.forEach((row) => {
+      const name = row[1] || '商品'
+      const spec = row[2] || ''
+      const quantity = row[5] || ''
+      const expiry = row[6] || ''
+      const nameLines = wrapText(name, nameChars)
+      context.setFillStyle('#111827')
+      context.setFontSize(tableFont)
+      nameLines.forEach((line, lineIndex) => {
+        context.fillText(line, margin, y + lineIndex * layout.lineHeight, nameWidth - 4)
+      })
+      context.fillText(trimText(spec, specWidth - 4, tableFont), margin + nameWidth, y, specWidth - 4)
+      context.setTextAlign('right')
+      context.fillText(quantity, margin + tableWidth, y, qtyWidth)
+      context.setTextAlign('left')
+      y += Math.max(rowHeight, nameLines.length * layout.lineHeight)
+      if (expiry) {
+        context.setFillStyle('#4b5563')
+        context.setFontSize(layout.bodyFont - 3)
+        context.fillText(trimText(expiry, tableWidth - 4, layout.bodyFont - 3), margin, y, tableWidth - 4)
+        y += rowHeight - 4
+      }
+      drawReceiptRule(context, margin, y, width - margin)
+      y += 8
+    })
+
+    y += 8
+    drawCode128Barcode(
+      context,
+      stockDocumentBarcodePayload(document.documentCode || document.companyName || document.title),
+      document.companyName || '',
+      margin,
+      y,
+      textWidth,
+      layout.barcodeHeight,
+      layout.bodyFont,
+    )
+    return
+  }
+
   layout.items.forEach((item) => {
     context.setFillStyle('#111827')
     context.setFontSize(layout.bodyFont + 2)
@@ -736,6 +824,11 @@ function drawReceiptPage(
     context.fillText(line, margin, y, textWidth)
     y += layout.lineHeight
   })
+  if (document.title === '入库单' || document.title === '出库单') {
+    y += 8
+    drawReceiptRule(context, margin, y, width - margin)
+    return
+  }
   y += 8
   drawReceiptRule(context, margin, y, width - margin)
   y += 10
@@ -757,22 +850,27 @@ function createReceiptLayout(
 ): ReceiptLayout {
   const narrow = width < 450
   const margin = narrow ? 18 : 24
-  const bodyFont = narrow ? 14 : 16
+  const compactReceipt = document.title === '入库单' || document.title === '出库单'
+  const bodyFont = compactReceipt ? (narrow ? 22 : 24) : (narrow ? 14 : 16)
   const lineHeight = bodyFont + 8
-  const titleFont = narrow ? 21 : 25
+  const titleFont = compactReceipt ? (narrow ? 30 : 34) : (narrow ? 21 : 25)
   const titleLineHeight = titleFont + 6
-  const barcodeHeight = 62
+  const barcodeHeight = compactReceipt ? 112 : 62
   const contentWidth = width - margin * 2
   const titleWidthChars = Math.max(6, Math.floor(contentWidth / titleFont))
   const bodyWidthChars = Math.max(8, Math.floor(contentWidth / bodyFont))
   const titleLines = wrapText(document.title, titleWidthChars)
-  const headerLines = [
-    ...wrapText(`单号：${document.documentCode}`, bodyWidthChars),
-    ...wrapText(`日期：${document.date || '未设置'}`, bodyWidthChars),
-  ]
+  const headerLines = compactReceipt
+    ? []
+    : [
+        ...wrapText(`单号：${document.documentCode}`, bodyWidthChars),
+        ...wrapText(`日期：${document.date || '未设置'}`, bodyWidthChars),
+      ]
   const headerHeight =
     titleLines.length * titleLineHeight + headerLines.length * lineHeight + 8
-  const metadataLines = document.metaRows.flatMap((row) =>
+  const metadataLines = document.metaRows
+    .filter((row) => !compactReceipt || !['单号', '创建时间'].includes(row.label))
+    .flatMap((row) =>
     wrapText(`${row.label}：${row.value || '未设置'}`, bodyWidthChars),
   )
   const items = document.rows.map((row, index) => {
@@ -796,17 +894,37 @@ function createReceiptLayout(
       12,
     0,
   )
+  const receiptRowHeight = bodyFont + 16
+  const nameWidth = (contentWidth) * 0.52
+  const nameChars = Math.max(4, Math.floor((nameWidth - 4) / bodyFont))
+  const inboundItemsHeight = compactReceipt
+    ? document.rows.reduce((total, row) => {
+        const expiry = row[6] || ''
+        const nameLines = wrapText(row[1] || '商品', nameChars).length
+        const itemHeight = Math.max(receiptRowHeight, nameLines * lineHeight)
+        return total + (itemHeight + (expiry ? receiptRowHeight - 4 : 0) + 8)
+      }, receiptRowHeight + 8)
+    : 0
   const contentHeight =
-    margin * 2 +
-    headerHeight +
-    14 +
-    metadataLines.length * lineHeight +
-    14 +
-    itemsHeight +
-    noteLines.length * lineHeight +
-    signatureLines.length * lineHeight +
-    18 +
-    barcodeHeight
+    compactReceipt
+      ? margin * 2 +
+        headerHeight +
+        14 +
+        metadataLines.length * lineHeight +
+        14 +
+        inboundItemsHeight +
+        16 +
+        barcodeHeight
+      : margin * 2 +
+        headerHeight +
+        14 +
+        metadataLines.length * lineHeight +
+        14 +
+        itemsHeight +
+        noteLines.length * lineHeight +
+        signatureLines.length * lineHeight +
+        18 +
+        barcodeHeight
 
   return {
     margin,
@@ -842,7 +960,7 @@ function drawCode128Barcode(
       total + [...pattern].reduce((sum, segment) => sum + Number(segment), 0),
     0,
   )
-  const moduleWidth = Math.floor(width / (moduleCount + 20))
+  const moduleWidth = Math.floor(width / (moduleCount + 12))
   if (moduleWidth < 1) {
     throw new Error('单据条形码宽度不足，无法清晰打印')
   }

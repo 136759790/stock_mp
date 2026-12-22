@@ -72,17 +72,17 @@
           <van-icon name="arrow" size="16px" color="#a1a7b0" />
         </view>
       </view>
-      <view class="menu-row" @click="showComingSoon('打印机设置')">
+      <view class="menu-row" @click="openPrinterSettings">
         <view class="menu-icon blue">
           <van-icon name="edit" size="21px" color="#1f2937" />
         </view>
         <text class="menu-title">打印机设置</text>
         <view class="menu-trailing">
-          <text class="menu-value">未连接</text>
+          <text class="menu-value">{{ printerStatus }}</text>
           <van-icon name="arrow" size="16px" color="#a1a7b0" />
         </view>
       </view>
-      <view class="menu-row" @click="showPolicy('用户协议')">
+      <view class="menu-row" @click="openUserAgreement">
         <view class="menu-icon blue">
           <van-icon name="comment-o" size="21px" color="#1f2937" />
         </view>
@@ -92,25 +92,36 @@
           <van-icon name="arrow" size="16px" color="#a1a7b0" />
         </view>
       </view>
-      <view class="menu-row" @click="showPolicy('隐私政策')">
+      <button class="menu-row menu-row--contact" open-type="contact">
         <view class="menu-icon blue">
-          <van-icon name="shield-o" size="21px" color="#1f2937" />
+          <van-icon name="service-o" size="21px" color="#1f2937" />
         </view>
-        <text class="menu-title">隐私政策</text>
+        <text class="menu-title">联系我们</text>
         <view class="menu-trailing">
-          <text class="menu-value">查看</text>
+          <text class="menu-value">微信客服</text>
           <van-icon name="arrow" size="16px" color="#a1a7b0" />
         </view>
-      </view>
+      </button>
     </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { onShow } from '@dcloudio/uni-app'
+import { computed, ref } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 
 const authStore = useAuthStore()
+const printerStatus = ref('未设置')
+onShow(() => {
+  const stored = uni.getStorageSync('stock-printer-device') as unknown
+  printerStatus.value =
+    typeof stored === 'object'
+    && stored !== null
+    && typeof (stored as { deviceId?: unknown }).deviceId === 'string'
+      ? '已设置'
+      : '未设置'
+})
 const profileName = computed(() => authStore.profileName || '微信用户')
 const profileAvatarUrl = computed(() => authStore.profileAvatarTempUrl)
 const profileRole = computed(() =>
@@ -144,12 +155,16 @@ function openPrintSettings() {
   uni.navigateTo({ url: '/pages/stock/print-settings/index' })
 }
 
-function showComingSoon(title: string) {
-  uni.showToast({ title: `${title}正在接入`, icon: 'none' })
+function openPrinterSettings() {
+  uni.navigateTo({ url: '/pages/stock/printer-settings/index' })
 }
 
-function showPolicy(title: string) {
-  uni.showToast({ title: `${title}暂未开放`, icon: 'none' })
+function openUserAgreement() {
+  uni.navigateTo({ url: '/pages/profile/user-agreement/index' })
+}
+
+function showComingSoon(title: string) {
+  uni.showToast({ title: `${title}正在接入`, icon: 'none' })
 }
 
 function openProfileDetail() {
@@ -263,6 +278,21 @@ function openProfileDetail() {
   min-height: 112rpx;
   align-items: center;
   border-bottom: 1rpx solid #f1f2f4;
+}
+
+.menu-row--contact {
+  width: 100%;
+  padding: 0;
+  border-top: 0;
+  border-right: 0;
+  border-left: 0;
+  background: transparent;
+  box-sizing: border-box;
+  text-align: left;
+}
+
+.menu-row--contact::after {
+  border: 0;
 }
 
 .menu-row:last-child {

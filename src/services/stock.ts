@@ -412,8 +412,10 @@ export interface StockApprovalTask {
 
 export interface StockApprovalSubmittedTask {
   taskId: string
+  type?: StockApprovalDocumentType
   typeLabel: string
   title: string
+  payload?: Record<string, unknown>
   status: string
   createdAt: number
   currentStage: number
@@ -429,11 +431,16 @@ export interface StockApprovalSubmission {
 
 export function listStockApprovalTasks(
   tenantId: string,
+  includeSubmittedPayload = false,
 ): Promise<{
   tasks: StockApprovalTask[]
   submittedTasks: StockApprovalSubmittedTask[]
 }> {
-  return callStock('listStockApprovalTasks', {}, tenantId)
+  return callStock(
+    'listStockApprovalTasks',
+    includeSubmittedPayload ? { includeSubmittedPayload: true } : {},
+    tenantId,
+  )
 }
 
 export function approveStockApprovalTask(

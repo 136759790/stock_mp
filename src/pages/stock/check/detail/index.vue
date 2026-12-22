@@ -142,7 +142,7 @@
     </template>
     <view v-if="check && !loading && !publicView" class="print-bar">
       <view class="print-button" :class="{ 'is-disabled': printing }" @click="printStockCheck">
-        {{ printing ? '生成中...' : '打印 PDF' }}
+        {{ printing ? '生成中...' : '打印' }}
       </view>
       <view class="settings-button" @click="openPrintSettings">打印设置</view>
     </view>

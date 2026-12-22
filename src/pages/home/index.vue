@@ -5,8 +5,8 @@
       <view class="loading-panel">
         <van-loading type="spinner" color="#1684fc" size="22px" />
         <view class="status-copy">
-          <text class="status-title">正在静默登录</text>
-          <text class="status-desc">正在安全连接库存服务，请稍候…</text>
+          <text class="status-title">正在获取基础数据</text>
+          <text class="status-desc">正在为您加载商品、库存等基础信息，请稍候…</text>
         </view>
       </view>
     </view>
@@ -108,6 +108,16 @@
             </view>
             <text class="action-title">调拨</text>
           </view>
+
+          <view class="action-card" hover-class="action-card--hover" @click="handleTodoClick">
+            <view class="action-icon approve">
+              <van-icon name="todo-list-o" size="22px" color="#1684fc" />
+              <text v-if="todoCount > 0" class="action-badge">
+                {{ todoCount > 99 ? '99+' : todoCount }}
+              </text>
+            </view>
+            <text class="action-title">待审批</text>
+          </view>
         </view>
 
         <view class="action-card action-card--scan" hover-class="action-card--hover" @click="handleScan">
@@ -119,40 +129,6 @@
             <text class="action-description">扫描商品条码或入库、出库单号</text>
           </view>
           <van-icon name="arrow" size="16px" color="#9aa2b1" />
-        </view>
-      </view>
-
-      <!-- 提醒与待办（仅展示个数） -->
-      <view class="section-heading">
-        <view class="section-title-group">
-          <view class="section-bar" />
-          <text class="section-title">提醒与待办</text>
-        </view>
-      </view>
-
-      <view class="todo-grid">
-        <view class="todo-card" hover-class="todo-card--hover" @click="handleReminderClick">
-          <view class="todo-left">
-            <view class="todo-icon remind">
-              <van-icon name="bell-o" size="20px" color="#e67e22" />
-            </view>
-            <text class="todo-title">提醒</text>
-          </view>
-          <text class="todo-count" :class="{ 'has-count': reminderCount > 0 }">
-            {{ reminderCount }}
-          </text>
-        </view>
-
-        <view class="todo-card" hover-class="todo-card--hover" @click="handleTodoClick">
-          <view class="todo-left">
-            <view class="todo-icon approve">
-              <van-icon name="todo-list-o" size="20px" color="#1684fc" />
-            </view>
-            <text class="todo-title">待审批</text>
-          </view>
-          <text class="todo-count" :class="{ 'has-count': todoCount > 0 }">
-            {{ todoCount }}
-          </text>
         </view>
       </view>
 
@@ -178,8 +154,6 @@ const loading = ref(false)
 const errorMessage = ref('')
 const authLoading = ref(false)
 const authError = ref('')
-
-const reminderCount = ref(0)
 const todoCount = ref(0)
 
 const itemCount = computed(() =>
@@ -230,11 +204,16 @@ async function enterHome() {
 
 async function loadTodoCount() {
   const tenantId = authStore.currentTenant?.tenantId
-  if (!tenantId) return
+  if (!tenantId) {
+    todoCount.value = 0
+    return
+  }
+
   try {
     const result = await listStockApprovalTasks(tenantId)
     todoCount.value = result.tasks.length
   } catch (error) {
+    todoCount.value = 0
     uni.showToast({
       title: error instanceof Error ? error.message : '待审批数量加载失败',
       icon: 'none',
@@ -396,10 +375,6 @@ function openRecordDetail(recordId: string, shareToken: string) {
   uni.navigateTo({ url: `/pages/stock/record-detail/index?${query}${shareQuery}` })
 }
 
-function handleReminderClick() {
-  // 后续接入提醒列表跳转
-}
-
 function handleTodoClick() {
   uni.navigateTo({ url: '/pages/stock/approvals/index' })
 }
@@ -507,7 +482,7 @@ function handleTodoClick() {
   color: #e67e22;
 }
 
-/* 快捷操作：两列网格，扫码独占一行 */
+/* 快捷操作：两列网格 */
 .action-list {
   display: flex;
   flex-direction: column;
@@ -570,6 +545,29 @@ function handleTodoClick() {
   background: #f4edff;
 }
 
+.action-icon.approve {
+  position: relative;
+  background: #edf5ff;
+}
+
+.action-badge {
+  position: absolute;
+  top: -10rpx;
+  right: -14rpx;
+  min-width: 30rpx;
+  height: 30rpx;
+  padding: 0 7rpx;
+  border: 2rpx solid #ffffff;
+  border-radius: 18rpx;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 18rpx;
+  font-weight: 600;
+  line-height: 30rpx;
+  text-align: center;
+  box-sizing: border-box;
+}
+
 .action-card--scan {
   width: 100%;
   box-sizing: border-box;
@@ -582,12 +580,6 @@ function handleTodoClick() {
   flex-direction: column;
 }
 
-.action-title {
-  font-size: 28rpx;
-  font-weight: 650;
-  color: #111827;
-}
-
 .action-description {
   margin-top: 6rpx;
   color: #6b7280;
@@ -595,66 +587,10 @@ function handleTodoClick() {
   line-height: 1.4;
 }
 
-/* 提醒与待办（仅展示个数） */
-.todo-grid {
-  display: flex;
-  gap: 18rpx;
-}
-
-.todo-card {
-  flex: 1;
-  padding: 22rpx 24rpx;
-  border-radius: 20rpx;
-  background: #ffffff;
-  box-shadow: 0 8rpx 24rpx rgba(15, 23, 42, 0.04);
-  border: 1rpx solid #edf0f5;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.todo-card--hover {
-  background: #f9fbff;
-}
-
-.todo-left {
-  display: flex;
-  align-items: center;
-  gap: 14rpx;
-}
-
-.todo-icon {
-  width: 64rpx;
-  height: 64rpx;
-  border-radius: 16rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.todo-icon.remind {
-  background: #fff4e6;
-}
-
-.todo-icon.approve {
-  background: #edf5ff;
-}
-
-.todo-title {
-  font-size: 27rpx;
-  font-weight: 600;
-  color: #1f2937;
-}
-
-.todo-count {
-  font-size: 38rpx;
-  font-weight: 700;
-  color: #9ca3af;
-  line-height: 1;
-}
-
-.todo-count.has-count {
-  color: #1684fc;
+.action-title {
+  font-size: 28rpx;
+  font-weight: 650;
+  color: #111827;
 }
 
 .home-fab {

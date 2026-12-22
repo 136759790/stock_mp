@@ -5,7 +5,7 @@ const {
   db,
   ITEM_COLLECTION,
   GROUP_COLLECTION,
-  SETTING_COLLECTION,
+  PACKAGE_COLLECTION,
   ensureCollection,
   getAllQueryData,
   getCreatedByName,
@@ -14,15 +14,14 @@ const {
 } = require("../shared");
 const { getHiddenProductFields } = require("../product-visibility");
 
-const PACKAGE_SETTING_KEY = "stock-package-template";
 const MAX_PACKAGE_COMPONENTS = 100;
 const MAX_PACKAGE_TEMPLATES = 100;
 
 async function getStockPackages(tenantId) {
-  await ensureCollection(SETTING_COLLECTION);
+  await ensureCollection(PACKAGE_COLLECTION);
   const result = await db
-    .collection(SETTING_COLLECTION)
-    .where({ tenantId, key: PACKAGE_SETTING_KEY })
+    .collection(PACKAGE_COLLECTION)
+    .where({ tenantId })
     .limit(MAX_PACKAGE_TEMPLATES)
     .get();
   return (result.data || []).map((document) => ({
@@ -328,9 +327,10 @@ async function handleStockPackageAction({
 
   const normalized = await normalizePackageInput(data, tenantId);
   if (normalized.error) return failure(400, normalized.error);
-  const collection = db.collection(SETTING_COLLECTION);
+  await ensureCollection(PACKAGE_COLLECTION);
+  const collection = db.collection(PACKAGE_COLLECTION);
   const existingResult = await collection
-    .where({ tenantId, key: PACKAGE_SETTING_KEY })
+    .where({ tenantId })
     .limit(MAX_PACKAGE_TEMPLATES)
     .get();
   const packageId =
@@ -373,7 +373,6 @@ async function handleStockPackageAction({
   const result = await collection.add({
     data: {
       tenantId,
-      key: PACKAGE_SETTING_KEY,
       value: normalized.value,
       createdBy: openid,
       createdByName: updatedByName,
@@ -388,7 +387,6 @@ async function handleStockPackageAction({
 }
 
 module.exports = {
-  PACKAGE_SETTING_KEY,
   getStockPackages,
   getStockPackagesByIds,
   expandStockPackageSelections,

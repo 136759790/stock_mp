@@ -618,18 +618,22 @@ async function save() {
   }
 
   const tenantId = authStore.currentTenant?.tenantId
-  if (!tenantId) return
-  const checkStatus = await getStockCheckStatus(tenantId, {
-    warehouse: warehouseName.value,
-    productIds: goods.value.map((item) => item.productId),
-  })
-  if (checkStatus.check) {
-    uni.showToast({ title: `商品正在${checkStatus.check.warehouse}盘点，暂不能入库`, icon: 'none' })
+  if (!tenantId) {
+    uni.showToast({ title: '请先选择工作空间', icon: 'none' })
     return
   }
 
   saving.value = true
   try {
+    const checkStatus = await getStockCheckStatus(tenantId, {
+      warehouse: warehouseName.value,
+      productIds: goods.value.map((item) => item.productId),
+    })
+    if (checkStatus.check) {
+      uni.showToast({ title: `商品正在${checkStatus.check.warehouse}盘点，暂不能入库`, icon: 'none' })
+      return
+    }
+
     evidenceFileIds.value = []
     for (let index = 0; index < evidenceUrls.value.length; index += 1) {
       const fileUrl = evidenceUrls.value[index]

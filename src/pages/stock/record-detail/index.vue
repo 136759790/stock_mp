@@ -145,9 +145,19 @@
         hover-class="footer-button--hover"
         @click="exportAndOpenPdf"
       >
-        <text>{{ printing ? '生成中...' : '打印 PDF' }}</text>
+        <text>{{ printing ? '生成中...' : '打印' }}</text>
       </view>
-      <button class="footer-button share-button" :disabled="!shareToken" open-type="share">
+      <view
+        v-if="!shareToken"
+        class="footer-button share-button"
+        :class="{ 'is-disabled': sharePreparing }"
+        hover-class="footer-button--hover"
+        @click="enableShare"
+      >
+        <van-icon name="share" size="18px" color="#1f2937" />
+        <text>{{ sharePreparing ? '准备中...' : '分享' }}</text>
+      </view>
+      <button v-else class="footer-button share-button" open-type="share">
         <van-icon name="share" size="18px" color="#1f2937" />
         <text>分享</text>
       </button>
@@ -216,7 +226,11 @@ const loading = ref(false)
 const errorMessage = ref('')
 const showMoreSheet = ref(false)
 const printing = ref(false)
+const sharePreparing = ref(false)
 const isSharedView = computed(() => Boolean(shareToken.value) || publicView.value)
+const canManageShareLinks = computed(() =>
+  ['admin', 'owner', 'operator'].includes(authStore.currentTenant?.role || ''),
+)
 
 const statusLabel = computed(() => {
   if (!record.value) return ''
@@ -263,10 +277,13 @@ const moreActions = computed<MoreAction[]>(() => {
           : '再开一张入库单',
       key: 'createAnother',
     })
-    actions.push({
-      name: shareToken.value ? '关闭链接分享' : '开启链接分享',
-      key: shareToken.value ? 'revokeShare' : 'enableShare',
-    })
+    if (shareToken.value) {
+      if (canManageShareLinks.value) {
+        actions.push({ name: '关闭链接分享', key: 'revokeShare' })
+      }
+    } else {
+      actions.push({ name: '开启链接分享', key: 'enableShare' })
+    }
     actions.push({ name: '打印设置', key: 'printSettings' })
     actions.push({ name: '返回单据列表', key: 'viewRecords' })
   }
@@ -695,19 +712,21 @@ async function exportAndOpenPdf() {
         : currentRecord.type === 'outbound'
           ? '出库单'
           : '调拨单'
+    const isReceiptFormat =
+      paperFormat === 'receipt-58' || paperFormat === 'receipt-88'
     const rows = detailItems.value.map((item, index) => {
       const batchInfo =
-        currentRecord.type === 'inbound'
-          ? [
-              item.batchNo ? `批次 ${item.batchNo}` : '',
-              item.productionDate ? `生产 ${item.productionDate}` : '',
-              item.expiryDate ? `到期 ${item.expiryDate}` : '',
-            ]
-              .filter(Boolean)
-              .join('；')
-          : (item.batchAllocations || [])
-              .map((allocation) => `${allocation.batchNo || '未编号'} × ${allocation.quantity}`)
-              .join('；')
+        isReceiptFormat
+          ? item.expiryDate ? `有效期 ${item.expiryDate}` : ''
+          : currentRecord.type === 'inbound'
+            ? [
+                item.batchNo ? `批次 ${item.batchNo}` : '',
+                item.productionDate ? `生产 ${item.productionDate}` : '',
+                item.expiryDate ? `有效期 ${item.expiryDate}` : '',
+              ].filter(Boolean).join('；')
+            : (item.batchAllocations || [])
+                .map((allocation) => `${allocation.batchNo || '未编号'} × ${allocation.quantity}`)
+                .join('；')
       return [
         String(index + 1),
         item.name,
@@ -731,19 +750,38 @@ async function exportAndOpenPdf() {
     openStockDocumentPrint(
       {
         title: typeLabel,
+        companyName: authStore.currentTenant?.tenantName || '',
         documentCode,
         date: currentRecord.date || '',
         paperFormat,
         metaRows: [
-          { label: '单号', value: currentRecord.recordId },
+          ...(
+            currentRecord.type !== 'inbound' || !isReceiptFormat
+              ? [{ label: '单号', value: currentRecord.recordId }]
+              : []
+          ),
           { label: '日期', value: currentRecord.date || '未设置' },
           { label: '仓库', value: warehouse || '未设置' },
-          { label: '往来信息', value: counterparty },
+          ...(
+            currentRecord.type === 'inbound' && isReceiptFormat
+              ? [{ label: '供应商', value: currentRecord.supplier || '未设置' }]
+              : currentRecord.type === 'outbound' && isReceiptFormat
+                ? [{ label: '客户', value: currentRecord.supplier || '未设置' }]
+              : [{ label: '往来信息', value: counterparty }]
+          ),
           { label: '记录人', value: currentRecord.recorder || '未设置' },
-          { label: '创建时间', value: formatTimestamp(currentRecord.createdAt) },
-          ...(currentRecord.type === 'outbound' && currentRecord.trackingNumber
-            ? [{ label: '快递单号', value: currentRecord.trackingNumber }]
-            : []),
+          ...(
+            (currentRecord.type !== 'inbound' && currentRecord.type !== 'outbound') || !isReceiptFormat
+              ? [{ label: '创建时间', value: formatTimestamp(currentRecord.createdAt) }]
+              : []
+          ),
+          ...(
+            isReceiptFormat
+              ? []
+              : currentRecord.type === 'outbound' && currentRecord.trackingNumber
+                ? [{ label: '快递单号', value: currentRecord.trackingNumber }]
+                : []
+          ),
           ...(currentRecord.type === 'outbound' && currentRecord.packages?.length
             ? [{
                 label: '套餐明细',
@@ -811,8 +849,19 @@ function handleMoreSelect(event: { detail?: MoreAction }) {
   }
 }
 
+async function enableShare() {
+  if (sharePreparing.value || shareToken.value) return
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId || !record.value) {
+    uni.showToast({ title: '无法创建分享链接', icon: 'none' })
+    return
+  }
+  await ensureShareToken(tenantId)
+}
+
 async function ensureShareToken(tenantId: string) {
-  if (!record.value) return
+  if (!record.value || shareToken.value || sharePreparing.value) return
+  sharePreparing.value = true
   try {
     const result = await createStockRecordShare(tenantId, record.value.recordId)
     shareToken.value = result.shareToken
@@ -822,15 +871,8 @@ async function ensureShareToken(tenantId: string) {
       title: error instanceof Error ? error.message : '分享链接创建失败',
       icon: 'none',
     })
-  }
-}
-
-async function enableShare() {
-  const tenantId = authStore.currentTenant?.tenantId
-  if (!tenantId || !record.value) return
-  await ensureShareToken(tenantId)
-  if (shareToken.value) {
-    uni.showToast({ title: '链接分享已开启', icon: 'success' })
+  } finally {
+    sharePreparing.value = false
   }
 }
 

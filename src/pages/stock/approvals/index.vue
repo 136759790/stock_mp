@@ -13,7 +13,13 @@
 
     <view v-else class="content">
       <view v-if="tasks.length" class="task-list">
-        <view v-for="task in tasks" :key="task.taskId" class="task-card">
+        <view
+          v-for="task in tasks"
+          :key="task.taskId"
+          class="task-card"
+          :class="{ 'task-card--expanded': expandedTaskId === task.taskId }"
+          @click="toggleTaskDetails(task)"
+        >
           <view class="task-header">
             <view class="task-kind">{{ task.typeLabel }}</view>
             <text class="task-date">{{ formatTimestamp(task.createdAt) }}</text>
@@ -60,6 +66,102 @@
           <text v-if="value(task.payload, 'notes')" class="task-notes">
             备注：{{ value(task.payload, 'notes') }}
           </text>
+          <view class="detail-hint">
+            {{ expandedTaskId === task.taskId ? '收起表单详情' : '点击查看表单详情' }}
+          </view>
+          <view
+            v-if="expandedTaskId === task.taskId"
+            class="full-details"
+            @click.stop
+          >
+            <view class="detail-fields">
+              <view v-if="value(task.payload, 'date')" class="detail-field">
+                <text class="detail-label">单据日期</text>
+                <text class="detail-value">{{ value(task.payload, 'date') }}</text>
+              </view>
+              <view v-if="value(task.payload, 'title')" class="detail-field">
+                <text class="detail-label">单据类型</text>
+                <text class="detail-value">{{ value(task.payload, 'title') }}</text>
+              </view>
+              <view
+                v-if="task.type === 'inbound' || task.type === 'outbound'"
+                class="detail-field"
+              >
+                <text class="detail-label">{{ task.type === 'outbound' ? '客户' : '供应商' }}</text>
+                <text class="detail-value">{{ value(task.payload, 'supplier') || '未设置' }}</text>
+              </view>
+              <view v-if="task.type !== 'transfer'" class="detail-field">
+                <text class="detail-label">仓库</text>
+                <text class="detail-value">{{ value(task.payload, 'warehouse') || '未设置' }}</text>
+              </view>
+              <template v-else>
+                <view class="detail-field">
+                  <text class="detail-label">调出仓库</text>
+                  <text class="detail-value">{{ value(task.payload, 'sourceWarehouse') || '未设置' }}</text>
+                </view>
+                <view class="detail-field">
+                  <text class="detail-label">调入仓库</text>
+                  <text class="detail-value">{{ value(task.payload, 'destinationWarehouse') || '未设置' }}</text>
+                </view>
+              </template>
+              <view v-if="value(task.payload, 'recorder')" class="detail-field">
+                <text class="detail-label">记录人</text>
+                <text class="detail-value">{{ value(task.payload, 'recorder') }}</text>
+              </view>
+              <view v-if="value(task.payload, 'trackingNumber')" class="detail-field">
+                <text class="detail-label">物流单号</text>
+                <text class="detail-value">{{ value(task.payload, 'trackingNumber') }}</text>
+              </view>
+            </view>
+
+            <view v-if="taskItems(task).length" class="full-item-list">
+              <text class="full-section-title">商品明细（{{ taskItems(task).length }}）</text>
+              <view
+                v-for="(item, index) in taskItems(task)"
+                :key="`${task.taskId}-detail-${index}`"
+                class="full-item"
+              >
+                <text class="full-item-title">{{ itemName(item) }} × {{ itemQuantity(item) }}</text>
+                <text v-if="value(item, 'skuName')" class="full-item-meta">
+                  规格：{{ value(item, 'skuName') }}
+                </text>
+                <text v-if="value(item, 'code')" class="full-item-meta">
+                  编号：{{ value(item, 'code') }}
+                </text>
+                <text v-if="value(item, 'unit')" class="full-item-meta">
+                  单位：{{ value(item, 'unit') }}
+                </text>
+                <text v-if="value(item, 'batchNo')" class="full-item-meta">
+                  批次：{{ value(item, 'batchNo') }}
+                </text>
+                <text v-if="value(item, 'expiryDate')" class="full-item-meta">
+                  到期日期：{{ value(item, 'expiryDate') }}
+                </text>
+              </view>
+            </view>
+
+            <view v-if="taskCounts(task).length" class="full-item-list">
+              <text class="full-section-title">盘点明细（{{ taskCounts(task).length }}）</text>
+              <view
+                v-for="(item, index) in taskCounts(task)"
+                :key="`${task.taskId}-count-${index}`"
+                class="full-item"
+              >
+                <text class="full-item-title">
+                  商品 {{ value(item, 'productId') }} · 规格 {{ value(item, 'skuId') || '默认' }}
+                </text>
+                <text class="full-item-meta">实盘数量：{{ value(item, 'actualQuantity') }}</text>
+                <text v-if="value(item, 'notes')" class="full-item-meta">
+                  备注：{{ value(item, 'notes') }}
+                </text>
+              </view>
+            </view>
+
+            <view v-if="value(task.payload, 'notes')" class="detail-notes">
+              <text class="full-section-title">备注</text>
+              <text class="detail-value">{{ value(task.payload, 'notes') }}</text>
+            </view>
+          </view>
           <text v-if="task.lastError" class="task-error">
             上次库存更新未完成：{{ task.lastError }}。确认库存条件满足后可重试，或驳回结束流程。
           </text>
@@ -68,14 +170,14 @@
             <view
               class="action-button reject-button"
               :class="{ 'is-disabled': actingTaskId === task.taskId }"
-              @click="rejectTask(task)"
+              @click.stop="rejectTask(task)"
             >
               驳回
             </view>
             <view
               class="action-button approve-button"
               :class="{ 'is-disabled': actingTaskId === task.taskId }"
-              @click="approveTask(task)"
+              @click.stop="approveTask(task)"
             >
               通过
             </view>
@@ -134,6 +236,7 @@ const loadError = ref('')
 const tasks = ref<StockApprovalTask[]>([])
 const submittedTasks = ref<StockApprovalSubmittedTask[]>([])
 const actingTaskId = ref('')
+const expandedTaskId = ref('')
 
 onShow(() => {
   void loadTasks()
@@ -171,6 +274,19 @@ function taskItems(task: StockApprovalTask) {
     (item): item is Record<string, unknown> =>
       Boolean(item) && typeof item === 'object' && !Array.isArray(item),
   )
+}
+
+function taskCounts(task: StockApprovalTask) {
+  const counts = task.payload.counts
+  if (!Array.isArray(counts)) return []
+  return counts.filter(
+    (item): item is Record<string, unknown> =>
+      Boolean(item) && typeof item === 'object' && !Array.isArray(item),
+  )
+}
+
+function toggleTaskDetails(task: StockApprovalTask) {
+  expandedTaskId.value = expandedTaskId.value === task.taskId ? '' : task.taskId
 }
 
 function moreItemsCount(task: StockApprovalTask) {
@@ -300,6 +416,10 @@ async function decideTask(task: StockApprovalTask, decision: 'approve' | 'reject
 
 .task-card {
   padding: 22rpx 24rpx;
+}
+
+.task-card--expanded {
+  border-color: #bfdbfe;
 }
 
 .submitted-section {
@@ -442,6 +562,77 @@ async function decideTask(task: StockApprovalTask, decision: 'approve' | 'reject
 .task-notes {
   display: block;
   margin-top: 10rpx;
+}
+
+.detail-hint {
+  margin-top: 12rpx;
+  color: #2563eb;
+  font-size: 22rpx;
+  text-align: right;
+}
+
+.full-details {
+  display: flex;
+  flex-direction: column;
+  gap: 16rpx;
+  margin-top: 14rpx;
+  padding: 18rpx;
+  border-radius: 12rpx;
+  background: #f8fafc;
+}
+
+.detail-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.detail-field {
+  display: flex;
+  justify-content: space-between;
+  gap: 20rpx;
+}
+
+.detail-label,
+.detail-value,
+.full-item-meta {
+  color: #6b7280;
+  font-size: 22rpx;
+  line-height: 1.5;
+}
+
+.detail-value {
+  color: #374151;
+  text-align: right;
+  word-break: break-all;
+}
+
+.full-item-list,
+.detail-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.full-section-title {
+  color: #374151;
+  font-size: 23rpx;
+  font-weight: 650;
+}
+
+.full-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  padding: 12rpx 14rpx;
+  border-radius: 10rpx;
+  background: #ffffff;
+}
+
+.full-item-title {
+  color: #1f2937;
+  font-size: 23rpx;
+  font-weight: 600;
 }
 
 .task-error {

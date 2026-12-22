@@ -2,6 +2,7 @@ import type { StockPrintPaperFormat } from '@/services/stock'
 
 export interface StockDocumentPrintData {
   title: string
+  companyName?: string
   documentCode: string
   date: string
   paperFormat: StockPrintPaperFormat

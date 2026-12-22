@@ -550,14 +550,14 @@ function completeSelection() {
 
 .retail-price {
   color: #1f2937;
-  font-size: 23rpx;
+  font-size: 20rpx;
   font-weight: 650;
 }
 
 .cost-price,
 .stock-count {
   color: #8a9099;
-  font-size: 20rpx;
+  font-size: 18rpx;
 }
 
 .stock-warning {
@@ -575,14 +575,14 @@ function completeSelection() {
 
 .step-button {
   display: flex;
-  width: 48rpx;
-  height: 48rpx;
+  width: 40rpx;
+  height: 40rpx;
   align-items: center;
   justify-content: center;
   border-radius: 12rpx;
   background: #f3f4f6;
   color: #4b5563;
-  font-size: 28rpx;
+  font-size: 22rpx;
 }
 
 .step-button--add {
@@ -597,7 +597,7 @@ function completeSelection() {
 .step-value {
   min-width: 24rpx;
   color: #1f2937;
-  font-size: 23rpx;
+  font-size: 20rpx;
   text-align: center;
 }
 

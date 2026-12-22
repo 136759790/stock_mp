@@ -11,6 +11,7 @@ const {
   MEMBER_COLLECTION,
   INVITE_COLLECTION,
   TENANT_ROLE_COLLECTION,
+  ensureCollection,
   success,
   failure
 } = require("./shared");
@@ -605,6 +606,7 @@ async function createTenantInvite(openid, tenantId) {
   const operator = await getTenantMember(openid, tenantId);
   if (!operator) return failure(403, "无权访问该租户");
   if (operator.role !== "admin") return failure(403, "仅管理员可以邀请员工");
+  await ensureCollection(INVITE_COLLECTION);
 
   const now = Date.now();
   const code = crypto.randomBytes(12).toString("hex");
@@ -627,6 +629,7 @@ async function createTenantInvite(openid, tenantId) {
 async function joinTenantByInvite(openid, data) {
   const code = typeof data.code === "string" ? data.code.trim() : "";
   if (!code) return failure(400, "邀请码无效");
+  await ensureCollection(INVITE_COLLECTION);
 
   const inviteResult = await db
     .collection(INVITE_COLLECTION)

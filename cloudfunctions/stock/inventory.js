@@ -103,6 +103,25 @@ async function handleInventoryAction(action, event, openid, options = {}) {
     return failure(400, "审批关联编号无效");
   }
 
+  const approvalTypeByAction = {
+    createInboundRecord: "inbound",
+    createOutboundRecord: "outbound",
+    createTransferRecord: "transfer",
+    completeStockCheck: "stockCheck",
+  };
+  const approvalType = approvalTypeByAction[action];
+  const approvalFlow =
+    !internalExecution && approvalType
+      ? (
+          await db.collection(TENANT_COLLECTION).doc(tenantId).get()
+        ).data?.approvalFlows?.[approvalType]
+      : undefined;
+  const canSubmitStockDocument =
+    ["createInboundRecord", "createOutboundRecord", "createTransferRecord"].includes(
+      action,
+    ) &&
+    (approvalFlow?.enabled === true || member.role === "user");
+
   const approvalActions = [
     "listStockApprovalTasks",
     "approveStockApprovalTask",
@@ -147,6 +166,8 @@ async function handleInventoryAction(action, event, openid, options = {}) {
     action !== "listProductGroups" &&
     action !== "listStockOptions" &&
     action !== "listStockContacts" &&
+    action !== "getStockCheckStatus" &&
+    action !== "createStockRecordShare" &&
     action !== "listStockRecords" &&
     action !== "listTransferRecords" &&
     action !== "getStockRecord" &&
@@ -162,6 +183,7 @@ async function handleInventoryAction(action, event, openid, options = {}) {
     action !== "listStockBatches" &&
     !approvalActions.includes(action) &&
     !internalExecution &&
+    !canSubmitStockDocument &&
     !["admin", "owner", "operator"].includes(member.role)
   ) {
     return failure(403, "当前成员没有库存操作权限");
@@ -229,34 +251,22 @@ async function handleInventoryAction(action, event, openid, options = {}) {
   }
 
   const context = { action, event, openid, tenantId, member, data };
-  if (!internalExecution) {
-    const approvalTypeByAction = {
-      createInboundRecord: "inbound",
-      createOutboundRecord: "outbound",
-      createTransferRecord: "transfer",
-      completeStockCheck: "stockCheck",
-    };
-    const approvalType = approvalTypeByAction[action];
-    if (approvalType) {
-      const tenantResult = await db.collection(TENANT_COLLECTION).doc(tenantId).get();
-      const flow = tenantResult.data?.approvalFlows?.[approvalType];
-      if (flow && flow.enabled === true) {
-        let payload = data;
-        if (approvalType === "stockCheck") {
-          const prepareResult = await handlers[0]({
-            ...context,
-            action: "prepareStockCheckApproval",
-          });
-          if (!prepareResult || prepareResult.code !== 200) return prepareResult;
-          payload = { checkId: data.checkId, counts: prepareResult.data.counts };
-        }
-        return handleStockApprovalAction({
-          ...context,
-          action: "submitStockApproval",
-          data: { type: approvalType, payload, flow },
-        });
-      }
+  if (!internalExecution && approvalType && approvalFlow?.enabled === true) {
+    let payload = data;
+    if (approvalType === "stockCheck") {
+      const prepareResult = await handlers[0]({
+        ...context,
+        action: "prepareStockCheckApproval",
+      });
+      if (!prepareResult || prepareResult.code !== 200) return prepareResult;
+      payload = { checkId: data.checkId, counts: prepareResult.data.counts };
     }
+    const submissionResult = await handleStockApprovalAction({
+      ...context,
+      action: "submitStockApproval",
+      data: { type: approvalType, payload, flow: approvalFlow },
+    });
+    if (submissionResult !== null) return submissionResult;
   }
 
   for (const handler of handlers) {

@@ -155,7 +155,7 @@
     {
       "path": "pages/stock/document-print/index",
       "style": {
-        "navigationBarTitleText": "生成单据 PDF",
+        "navigationBarTitleText": "打印单据",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8",
@@ -175,6 +175,15 @@
           "van-field": "/wxcomponents/vant/field/index",
           "van-loading": "/wxcomponents/vant/loading/index"
         }
+      }
+    },
+    {
+      "path": "pages/stock/printer-settings/index",
+      "style": {
+        "navigationBarTitleText": "打印机设置",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
       }
     },
     {
@@ -396,6 +405,15 @@
         "usingComponents": {
           "van-icon": "/wxcomponents/vant/icon/index"
         }
+      }
+    },
+    {
+      "path": "pages/profile/user-agreement/index",
+      "style": {
+        "navigationBarTitleText": "用户协议",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8"
       }
     },
     {
