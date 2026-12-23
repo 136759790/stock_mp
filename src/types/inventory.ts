@@ -43,6 +43,7 @@ export interface InventoryItem {
   location?: string
   notes?: string
   requiresExpiry?: boolean
+  expiryWarningDays?: number
   lowStockThreshold?: number
   highStockThreshold?: number
   price?: number
@@ -73,6 +74,7 @@ export interface InventoryItemInput {
   location: string
   notes: string
   requiresExpiry: boolean
+  expiryWarningDays?: number
   lowStockThreshold?: number
   highStockThreshold?: number
   price?: number

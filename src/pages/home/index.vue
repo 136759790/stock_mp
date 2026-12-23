@@ -142,36 +142,20 @@
 <script setup lang="ts">
 import { onShow } from '@dcloudio/uni-app'
 import UniIcons from '@dcloudio/uni-ui/lib/uni-icons/uni-icons.vue'
-import { computed, ref } from 'vue'
-import { listInventory } from '@/services/inventory'
-import { listStockApprovalTasks, resolveStockScan } from '@/services/stock'
+import { ref } from 'vue'
+import { getStockInventorySummary, listStockApprovalTasks, resolveStockScan } from '@/services/stock'
 import { useAuthStore } from '@/stores/auth'
-import type { InventoryItem } from '@/types/inventory'
 
 const authStore = useAuthStore()
-const items = ref<InventoryItem[]>([])
+const itemCount = ref(0)
+const totalQuantity = ref(0)
+const lowStockCount = ref(0)
 const loading = ref(false)
 const errorMessage = ref('')
 const authLoading = ref(false)
 const authError = ref('')
 const todoCount = ref(0)
 
-const itemCount = computed(() =>
-  items.value.reduce(
-    (sum, item) => sum + (Array.isArray(item.skus) && item.skus.length > 0 ? item.skus.length : 1),
-    0,
-  ),
-)
-const totalQuantity = computed(() =>
-  items.value.reduce((sum, item) => sum + item.quantity, 0),
-)
-const lowStockCount = computed(
-  () =>
-    items.value.filter(
-      (item) =>
-        item.quantity < (item.lowStockThreshold === undefined ? 5 : item.lowStockThreshold),
-    ).length,
-)
 let summaryRequestId = 0
 
 onShow(() => {
@@ -231,9 +215,11 @@ async function loadSummary() {
   loading.value = true
   errorMessage.value = ''
   try {
-    const inventory = await listInventory(tenantId)
+    const summary = await getStockInventorySummary(tenantId)
     if (requestId === summaryRequestId) {
-      items.value = inventory
+      itemCount.value = summary.itemCount
+      totalQuantity.value = summary.totalQuantity
+      lowStockCount.value = summary.lowStockCount
     }
   } catch (error) {
     if (requestId === summaryRequestId) {
@@ -595,8 +581,8 @@ function handleTodoClick() {
 
 .home-fab {
   position: fixed;
-  right: 28rpx;
-  bottom: calc(132rpx + env(safe-area-inset-bottom));
+  right: 32rpx;
+  bottom: calc(44rpx + env(safe-area-inset-bottom));
   z-index: 20;
   width: 96rpx;
   height: 96rpx;

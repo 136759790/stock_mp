@@ -105,6 +105,7 @@
             <text v-if="isListFieldVisible('skuCount') && item.skus && item.skus.length > 1" class="sku-count-badge">
               {{ item.skus.length }} 个规格
             </text>
+            <text v-if="isNearExpiry(item)" class="near-expiry-badge">临期</text>
           </view>
           <view v-if="extraListFields.length" class="item-extra-row">
             <text v-for="field in extraListFields" :key="field.key" class="item-extra-field">
@@ -169,6 +170,7 @@ import { cloudService } from '@/services/CloudService'
 import {
   getStockProductListFields,
   listStockProductGroups,
+  listStockBatches,
   saveStockProductListFields,
   type StockProductGroup,
   type StockProductListFieldKey,
@@ -210,6 +212,7 @@ const showFieldSettings = ref(false)
 const savingFieldSettings = ref(false)
 const selectedListFields = ref<StockProductListFieldKey[]>([...DEFAULT_LIST_FIELDS])
 const draftListFields = ref<StockProductListFieldKey[]>([...DEFAULT_LIST_FIELDS])
+const nearExpiryProductIds = ref(new Set<string>())
 let loadedTenantId = ''
 let inventoryRequestId = 0
 
@@ -283,11 +286,13 @@ async function loadInventory() {
     itemImageUrls.value = {}
     groups.value = []
     selectedListFields.value = [...DEFAULT_LIST_FIELDS]
+    nearExpiryProductIds.value = new Set()
   }
   loadedTenantId = tenantId
   const requestId = ++inventoryRequestId
   loading.value = true
   errorMessage.value = ''
+  nearExpiryProductIds.value = new Set()
   const [inventoryResult, groupsResult, fieldsResult] = await Promise.allSettled([
     listInventory(tenantId),
     listStockProductGroups(tenantId),
@@ -301,9 +306,15 @@ async function loadInventory() {
   if (inventoryResult.status === 'fulfilled') {
     items.value = inventoryResult.value
     void resolveItemImageUrls(inventoryResult.value, requestId)
+    try {
+      await loadNearExpiryProducts(inventoryResult.value, tenantId, requestId)
+    } catch (error) {
+      errors.push(`临期状态加载失败：${getErrorMessage(error)}`)
+    }
   } else {
     errors.push(getErrorMessage(inventoryResult.reason))
   }
+  if (requestId !== inventoryRequestId) return
 
   if (groupsResult.status === 'fulfilled') {
     groups.value = groupsResult.value.groups
@@ -317,6 +328,66 @@ async function loadInventory() {
   }
   errorMessage.value = errors.join('；')
   loading.value = false
+}
+
+async function loadNearExpiryProducts(
+  inventory: InventoryItem[],
+  tenantId: string,
+  requestId: number,
+) {
+  const expiryManagedProducts = inventory.filter((item) => item.requiresExpiry === true)
+  if (!expiryManagedProducts.length) {
+    nearExpiryProductIds.value = new Set()
+    return
+  }
+
+  const warningDaysByProduct = new Map(
+    expiryManagedProducts.map((item) => [
+      item._id,
+      Number.isSafeInteger(item.expiryWarningDays) &&
+      Number(item.expiryWarningDays) >= 1 &&
+      Number(item.expiryWarningDays) <= 3650
+        ? Number(item.expiryWarningDays)
+        : 15,
+    ]),
+  )
+  const maxWarningDays = Math.max(...warningDaysByProduct.values())
+  const today = getLocalDateString()
+  const lastExpiryDate = getLocalDateString(maxWarningDays)
+  const result = await listStockBatches(tenantId, {
+    expiryDateFrom: today,
+    expiryDateTo: lastExpiryDate,
+  })
+  if (requestId !== inventoryRequestId) return
+
+  const nearExpiryIds = new Set<string>()
+  for (const batch of result.batches) {
+    const warningDays = warningDaysByProduct.get(batch.productId)
+    if (
+      warningDays !== undefined &&
+      batch.status === 'active' &&
+      batch.remainingQuantity > 0 &&
+      batch.expiryDate >= today &&
+      batch.expiryDate <= getLocalDateString(warningDays)
+    ) {
+      nearExpiryIds.add(batch.productId)
+    }
+  }
+  nearExpiryProductIds.value = nearExpiryIds
+}
+
+function getLocalDateString(daysFromToday = 0): string {
+  const date = new Date()
+  date.setHours(0, 0, 0, 0)
+  date.setDate(date.getDate() + daysFromToday)
+  const year = String(date.getFullYear()).padStart(4, '0')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function isNearExpiry(item: InventoryItem): boolean {
+  return nearExpiryProductIds.value.has(item._id)
 }
 
 function selectPrimaryGroup(groupId: string) {
@@ -535,6 +606,16 @@ function getErrorMessage(error: unknown): string {
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+}
+
+.near-expiry-badge {
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  background: #fff7ed;
+  color: #c2410c;
+  font-size: 20rpx;
+  font-weight: 600;
   flex-shrink: 0;
 }
 

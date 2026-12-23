@@ -55,6 +55,14 @@
         </view>
         <van-switch :checked="form.requiresExpiry" active-color="#1f2937" size="24px" @change="handleExpiryToggle" />
       </view>
+      <view v-if="form.requiresExpiry" class="expiry-warning-setting">
+        <van-cell-group :border="false">
+          <van-field label="临期提醒天数" type="number" required :border="false"
+            :value="form.expiryWarningDays" maxlength="4" placeholder="请输入 1 至 3650 天"
+            @change="updateField('expiryWarningDays', $event)" />
+        </van-cell-group>
+        <text class="expiry-warning-help">批次到期前进入此天数范围时，在商品列表标记“临期”</text>
+      </view>
       <van-cell-group :border="false">
         <van-field label="备注" type="textarea" :border="false" :value="form.notes" maxlength="500" autosize
           placeholder="补充商品说明" @change="updateField('notes', $event)" />
@@ -256,7 +264,7 @@ import type { InventoryItemInput, InventoryItemUpdateInput } from '@/types/inven
 
 interface ProductForm extends Omit<
   InventoryItemInput,
-  'barcode' | 'price' | 'purchasePrice' | 'salePrice' | 'lowStockThreshold' | 'highStockThreshold' | 'unitConversionRate'
+  'barcode' | 'price' | 'purchasePrice' | 'salePrice' | 'expiryWarningDays' | 'lowStockThreshold' | 'highStockThreshold' | 'unitConversionRate'
 > {
   name: string
   code: string
@@ -264,6 +272,7 @@ interface ProductForm extends Omit<
   location: string
   notes: string
   requiresExpiry: boolean
+  expiryWarningDays: string
   price: string
   unit: string
   lowStockThreshold: string
@@ -280,6 +289,7 @@ type ProductTextField =
   | 'notes'
   | 'price'
   | 'unit'
+  | 'expiryWarningDays'
   | 'lowStockThreshold'
   | 'highStockThreshold'
   | 'unitConversionRate'
@@ -303,6 +313,7 @@ const form = reactive<ProductForm>({
   location: '',
   notes: '',
   requiresExpiry: false,
+  expiryWarningDays: '15',
   price: '',
   unit: '件',
   lowStockThreshold: '1',
@@ -447,6 +458,7 @@ async function loadProduct() {
     form.location = item.location || ''
     form.notes = item.notes || ''
     form.requiresExpiry = item.requiresExpiry === true
+    form.expiryWarningDays = String(item.expiryWarningDays ?? 15)
     form.price = item.price === undefined ? '' : String(item.price)
     form.unit = item.unit || '件'
     form.lowStockThreshold = String(item.lowStockThreshold ?? 1)
@@ -706,6 +718,23 @@ async function submit() {
     formError.value = '计量单位最多可输入 20 个字符'
     return
   }
+  const expiryWarningDaysText = form.expiryWarningDays.trim()
+  let expiryWarningDays = 15
+  if (form.requiresExpiry && !expiryWarningDaysText) {
+    formError.value = '请填写临期提醒天数'
+    return
+  }
+  if (expiryWarningDaysText) {
+    if (!/^\d+$/.test(expiryWarningDaysText)) {
+      formError.value = '临期提醒天数请输入正整数'
+      return
+    }
+    expiryWarningDays = Number(expiryWarningDaysText)
+    if (!Number.isSafeInteger(expiryWarningDays) || expiryWarningDays < 1 || expiryWarningDays > 3650) {
+      formError.value = '临期提醒天数须在 1 至 3650 天之间'
+      return
+    }
+  }
   const thresholdText = form.lowStockThreshold.trim()
   if (!/^\d+$/.test(thresholdText)) {
     formError.value = '最低库存预警数量请输入非负整数'
@@ -847,6 +876,7 @@ async function submit() {
       location: form.location.trim(),
       notes: form.notes.trim(),
       requiresExpiry: form.requiresExpiry,
+      expiryWarningDays,
       lowStockThreshold,
       highStockThreshold: highStockThreshold ?? '',
       parentUnit: form.parentUnit.trim(),
@@ -1290,6 +1320,19 @@ function getErrorMessage(error: unknown): string {
 .basic-expiry-setting {
   border-top: 1rpx solid #f2f3f5;
   border-bottom: 1rpx solid #f2f3f5;
+}
+
+.expiry-warning-setting {
+  padding: 8rpx 0 16rpx;
+  border-bottom: 1rpx solid #f2f3f5;
+}
+
+.expiry-warning-help {
+  display: block;
+  padding: 0 26rpx;
+  color: #8b929c;
+  font-size: 21rpx;
+  line-height: 1.5;
 }
 
 .expiry-copy {

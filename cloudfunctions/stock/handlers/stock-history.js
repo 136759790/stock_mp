@@ -442,6 +442,10 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
       typeof data.skuId === "string" ? data.skuId.trim() : "";
     const warehouse =
       typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    const expiryDateFrom =
+      typeof data.expiryDateFrom === "string" ? data.expiryDateFrom.trim() : "";
+    const expiryDateTo =
+      typeof data.expiryDateTo === "string" ? data.expiryDateTo.trim() : "";
     if (productId) {
       const productResult = await db
         .collection(ITEM_COLLECTION)
@@ -452,12 +456,26 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
         return failure(404, "商品不存在或已下架");
       }
     }
-    let query = db.collection(BATCH_COLLECTION).where({ tenantId });
-    if (productId) query = query.where({ productId });
-    if (skuId) query = query.where({ skuId });
-    if (warehouse) query = query.where({ warehouse });
+    const batchFilter = { tenantId };
+    if (productId) batchFilter.productId = productId;
+    if (skuId) batchFilter.skuId = skuId;
+    if (warehouse) batchFilter.warehouse = warehouse;
+    if (expiryDateFrom || expiryDateTo) {
+      if (
+        !/^\d{4}-\d{2}-\d{2}$/.test(expiryDateFrom) ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(expiryDateTo) ||
+        expiryDateFrom > expiryDateTo
+      ) {
+        return failure(400, "批次有效期范围无效");
+      }
+      batchFilter.expiryDate = _.gte(expiryDateFrom).and(_.lte(expiryDateTo));
+      batchFilter.remainingQuantity = _.gt(0);
+    }
     const batchData = await getAllQueryData(
-      query.orderBy("createdAt", "desc"),
+      db
+        .collection(BATCH_COLLECTION)
+        .where(batchFilter)
+        .orderBy("createdAt", "desc"),
     );
     const batches = batchData.map((batch) => ({
       batchId: batch._id,

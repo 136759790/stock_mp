@@ -541,7 +541,6 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
           tenantId,
           productId: entry.productId,
           warehouse,
-          status: "active",
           remainingQuantity: _.gt(0),
         };
         if (entry.skuId) {
@@ -563,17 +562,19 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
             ? ""
             : createdDate.toISOString().slice(0, 10);
         };
-        const batches = (batchResult.data || []).sort((a, b) => {
-          if (entry.outboundStrategy === "expiry") {
-            const expiryA = a.expiryDate || "9999-12-31";
-            const expiryB = b.expiryDate || "9999-12-31";
-            if (expiryA !== expiryB) return expiryA.localeCompare(expiryB);
-          }
-          const inboundA = getInboundDate(a);
-          const inboundB = getInboundDate(b);
-          if (inboundA !== inboundB) return inboundA.localeCompare(inboundB);
-          return Number(a.createdAt || 0) - Number(b.createdAt || 0);
-        });
+        const batches = (batchResult.data || [])
+          .filter((batch) => !batch.status || batch.status === "active")
+          .sort((a, b) => {
+            if (entry.outboundStrategy === "expiry") {
+              const expiryA = a.expiryDate || "9999-12-31";
+              const expiryB = b.expiryDate || "9999-12-31";
+              if (expiryA !== expiryB) return expiryA.localeCompare(expiryB);
+            }
+            const inboundA = getInboundDate(a);
+            const inboundB = getInboundDate(b);
+            if (inboundA !== inboundB) return inboundA.localeCompare(inboundB);
+            return Number(a.createdAt || 0) - Number(b.createdAt || 0);
+          });
 
         if (
           entry.outboundStrategy === "expiry" &&

@@ -65,6 +65,7 @@ exports.main = async (event = {}) => {
           event.data || {},
         );
       case "listInventory":
+      case "getInventorySummary":
       case "listProductGroups":
       case "createProductGroup":
       case "updateProductGroup":

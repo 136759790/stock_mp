@@ -477,6 +477,14 @@ export function listStockInventory(
   return callStock('listInventory', warehouse ? { warehouse } : {}, tenantId)
 }
 
+export function getStockInventorySummary(tenantId: string): Promise<{
+  itemCount: number
+  totalQuantity: number
+  lowStockCount: number
+}> {
+  return callStock('getInventorySummary', {}, tenantId)
+}
+
 export function createStockInventoryItem(
   tenantId: string,
   item: InventoryItemInput,
@@ -993,7 +1001,13 @@ export interface StockBatch {
 
 export function listStockBatches(
   tenantId: string,
-  filters?: { productId?: string; skuId?: string; warehouse?: string },
+  filters?: {
+    productId?: string
+    skuId?: string
+    warehouse?: string
+    expiryDateFrom?: string
+    expiryDateTo?: string
+  },
 ): Promise<{ batches: StockBatch[] }> {
   return callStock('listStockBatches', filters || {}, tenantId)
 }

@@ -53,6 +53,40 @@ function normalizeCustomFields(value) {
 }
 
 async function handleProductAction({ action, event, openid, tenantId, member, data }) {
+  if (action === "getInventorySummary") {
+    const $ = _.aggregate;
+    const skuCount = $.cond({
+      if: $.isArray("$skus"),
+      then: $.size("$skus"),
+      else: 0,
+    });
+    const result = await db
+      .collection(ITEM_COLLECTION)
+      .aggregate()
+      .match({ tenantId, isDelisted: _.neq(true) })
+      .group({
+        _id: null,
+        itemCount: $.sum($.cond({
+          if: $.gt([skuCount, 0]),
+          then: skuCount,
+          else: 1,
+        })),
+        totalQuantity: $.sum("$quantity"),
+        lowStockCount: $.sum($.cond({
+          if: $.lt(["$quantity", $.ifNull(["$lowStockThreshold", 5])]),
+          then: 1,
+          else: 0,
+        })),
+      })
+      .end();
+    const summary = result.list[0];
+    return success({
+      itemCount: summary ? summary.itemCount : 0,
+      totalQuantity: summary ? summary.totalQuantity : 0,
+      lowStockCount: summary ? summary.lowStockCount : 0,
+    });
+  }
+
   if (action === "listInventory") {
     const inventory = await getAllQueryData(
       db
@@ -467,6 +501,31 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       return failure(400, "到期日期管理开关格式无效");
     }
 
+    const expiryWarningDaysInput = data.expiryWarningDays;
+    const expiryWarningDaysMissing =
+      expiryWarningDaysInput === undefined || expiryWarningDaysInput === "";
+    if (requiresExpiry && expiryWarningDaysMissing) {
+      return failure(400, "请填写临期提醒天数");
+    }
+    if (
+      !expiryWarningDaysMissing &&
+      typeof expiryWarningDaysInput !== "number" &&
+      (typeof expiryWarningDaysInput !== "string" ||
+        !/^\d+$/.test(expiryWarningDaysInput))
+    ) {
+      return failure(400, "临期提醒天数须为正整数");
+    }
+    const expiryWarningDays = expiryWarningDaysMissing
+      ? 15
+      : Number(expiryWarningDaysInput);
+    if (
+      !Number.isSafeInteger(expiryWarningDays) ||
+      expiryWarningDays < 1 ||
+      expiryWarningDays > 3650
+    ) {
+      return failure(400, "临期提醒天数须为 1 至 3650 天的正整数");
+    }
+
     const lowStockThreshold =
       data.lowStockThreshold === undefined || data.lowStockThreshold === ""
         ? 1
@@ -730,6 +789,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       ...itemFields,
       skus,
       requiresExpiry,
+      expiryWarningDays,
       lowStockThreshold,
       ...(highStockThreshold !== undefined ? { highStockThreshold } : {}),
       ...(unitConversionRate !== undefined ? { unitConversionRate } : {}),
@@ -796,6 +856,37 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       data.requiresExpiry === undefined ? !!existing.requiresExpiry : data.requiresExpiry;
     if (typeof requiresExpiry !== "boolean") {
       return failure(400, "到期日期管理开关格式无效");
+    }
+
+    const expiryWarningDaysProvided =
+      Object.prototype.hasOwnProperty.call(data, "expiryWarningDays");
+    const expiryWarningDaysInput = data.expiryWarningDays;
+    if (
+      requiresExpiry &&
+      expiryWarningDaysProvided &&
+      expiryWarningDaysInput === ""
+    ) {
+      return failure(400, "请填写临期提醒天数");
+    }
+    if (
+      expiryWarningDaysProvided &&
+      expiryWarningDaysInput !== "" &&
+      typeof expiryWarningDaysInput !== "number" &&
+      (typeof expiryWarningDaysInput !== "string" ||
+        !/^\d+$/.test(expiryWarningDaysInput))
+    ) {
+      return failure(400, "临期提醒天数须为正整数");
+    }
+    const expiryWarningDays =
+      !expiryWarningDaysProvided || expiryWarningDaysInput === ""
+        ? Number(existing.expiryWarningDays ?? 15)
+        : Number(expiryWarningDaysInput);
+    if (
+      !Number.isSafeInteger(expiryWarningDays) ||
+      expiryWarningDays < 1 ||
+      expiryWarningDays > 3650
+    ) {
+      return failure(400, "临期提醒天数须为 1 至 3650 天的正整数");
     }
 
     const lowStockThreshold =
@@ -1064,6 +1155,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       groupName,
       ...itemFields,
       requiresExpiry,
+      expiryWarningDays,
       lowStockThreshold,
       ...(highStockThreshold !== undefined
         ? { highStockThreshold }

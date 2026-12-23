@@ -74,6 +74,18 @@
       }
     },
     {
+      "path": "pages/product/sku-stock/index",
+      "style": {
+        "navigationBarTitleText": "SKU 批次库存",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-loading": "/wxcomponents/vant/loading/index"
+        }
+      }
+    },
+    {
       "path": "pages/product/stock-correction/index",
       "style": {
         "navigationBarTitleText": "库存校正",
@@ -368,6 +380,7 @@
         "backgroundColor": "#f5f6f8",
         "usingComponents": {
           "van-icon": "/wxcomponents/vant/icon/index",
+          "van-popup": "/wxcomponents/vant/popup/index",
           "van-search": "/wxcomponents/vant/search/index"
         }
       }
@@ -381,6 +394,7 @@
         "backgroundColor": "#f5f6f8",
         "usingComponents": {
           "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index",
           "van-popup": "/wxcomponents/vant/popup/index",
           "van-search": "/wxcomponents/vant/search/index"
         }

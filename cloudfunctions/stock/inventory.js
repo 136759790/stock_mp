@@ -162,6 +162,7 @@ async function handleInventoryAction(action, event, openid, options = {}) {
 
   if (
     action !== "listInventory" &&
+    action !== "getInventorySummary" &&
     action !== "getInventoryItem" &&
     action !== "listProductGroups" &&
     action !== "listStockOptions" &&

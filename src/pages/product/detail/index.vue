@@ -47,6 +47,8 @@
             :key="sku.skuId"
             class="sku-row"
             :class="{ 'sku-row--divider': index < item.skus.length - 1 }"
+            hover-class="sku-row--hover"
+            @click="openSkuStockBatches(sku)"
           >
             <view class="sku-main">
               <text class="sku-name">{{ sku.name }}</text>
@@ -61,11 +63,12 @@
             </view>
             <view class="sku-right">
               <text class="sku-qty">{{ formatStock(sku.quantity, item.unit) }}</text>
+              <van-icon name="arrow" size="13px" color="#9ca3af" />
               <view
                 v-if="sku.barcode"
                 class="sku-barcode-btn"
                 hover-class="sku-barcode-btn--hover"
-                @click="openSkuBarcodePage(sku)"
+                @click.stop="openSkuBarcodePage(sku)"
               >
                 <van-icon name="qr" size="16px" color="#4b5563" />
               </view>
@@ -122,7 +125,9 @@
         <view v-if="showAuxiliary" class="info-panel auxiliary-panel">
           <van-cell-group :border="false">
             <van-cell title="存放位置" :border="true" :value="item.location || '未设置'" />
-            <van-cell title="到期管理" :border="true" :value="item.requiresExpiry ? '已开启' : '未开启'" />
+            <van-cell title="到期管理" :border="item.requiresExpiry" :value="item.requiresExpiry ? '已开启' : '未开启'" />
+            <van-cell v-if="item.requiresExpiry" title="临期提醒" :border="true"
+              :value="`到期前 ${item.expiryWarningDays ?? 15} 天`" />
             <van-cell title="备注" :border="false" :value="item.notes || '无'" />
           </van-cell-group>
         </view>
@@ -295,6 +300,21 @@ function openSkuBarcodePage(sku: ProductSku) {
   const currentItem = item.value
   if (!currentItem || !sku.barcode) return
   navigateToBarcode(sku.barcode, `${currentItem.name} (${sku.name})`)
+}
+
+function openSkuStockBatches(sku: ProductSku) {
+  const currentItem = item.value
+  if (!currentItem) return
+  const query = [
+    `id=${encodeURIComponent(currentItem._id)}`,
+    `skuId=${encodeURIComponent(sku.skuId)}`,
+    `skuName=${encodeURIComponent(sku.name)}`,
+    `productName=${encodeURIComponent(currentItem.name)}`,
+    `unit=${encodeURIComponent(currentItem.unit || '')}`,
+    `requiresExpiry=${currentItem.requiresExpiry ? 'true' : 'false'}`,
+    `expiryWarningDays=${currentItem.expiryWarningDays ?? 15}`,
+  ].join('&')
+  uni.navigateTo({ url: `/pages/product/sku-stock/index?${query}` })
 }
 
 function navigateToBarcode(barcode: string, name: string) {
@@ -663,6 +683,10 @@ async function delistProduct(currentItem: InventoryItem) {
   justify-content: space-between;
   gap: 16rpx;
   padding: 20rpx 0;
+}
+
+.sku-row--hover {
+  background: #f9fafb;
 }
 
 .sku-row--divider {

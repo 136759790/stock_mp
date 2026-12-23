@@ -50,7 +50,7 @@
       <view v-else class="goods-list">
         <view v-for="(goodsItem, index) in goods" :key="goodsItem.skuId ? `${goodsItem.productId}::${goodsItem.skuId}` : goodsItem.productId" class="goods-row"
           :class="{ 'has-divider': index < goods.length - 1 }">
-          <view class="goods-main">
+          <view class="goods-main" hover-class="goods-main--hover" @click="openQuantitySheet(index)">
             <view class="goods-title-line">
               <text class="goods-name">{{ goodsItem.name }}</text>
               <text v-if="goodsItem.skuName && goodsItem.skuName !== '默认'" class="goods-sku-tag">{{ goodsItem.skuName }}</text>
@@ -63,7 +63,7 @@
             <view class="goods-step-btn" hover-class="goods-step-btn--hover" @click="decreaseGoods(index)">
               <text>−</text>
             </view>
-            <text class="goods-step-value">{{ goodsItem.quantity }}</text>
+            <text class="goods-step-value" @click="openQuantitySheet(index)">{{ goodsItem.quantity }}</text>
             <view class="goods-step-btn goods-step-btn--add" hover-class="goods-step-btn--add-hover"
               @click="increaseGoods(index)">
               <text>＋</text>
@@ -187,6 +187,89 @@
         </view>
       </view>
     </van-popup>
+
+    <van-popup :show="showQuantitySheet" position="bottom" round safe-area-inset-bottom @close="closeQuantitySheet">
+      <view class="quantity-sheet">
+        <view class="sheet-grabber" />
+        <view class="quantity-sheet-header">
+          <view class="quantity-sheet-title-wrap">
+            <text class="quantity-sheet-title">修改入库数量</text>
+            <view v-if="activeQuantityGoods" class="quantity-sheet-meta">
+              <text class="quantity-sheet-product">{{ activeQuantityGoods.name }}</text>
+              <text v-if="activeQuantityGoods.skuName && activeQuantityGoods.skuName !== '默认'"
+                class="quantity-sheet-sku">{{ activeQuantityGoods.skuName }}</text>
+              <text v-if="activeQuantityGoods.unit" class="quantity-sheet-stock">
+                单位：{{ activeQuantityGoods.unit }}
+              </text>
+            </view>
+          </view>
+          <view class="quantity-sheet-close" hover-class="quantity-sheet-close--hover" @click="closeQuantitySheet">
+            <van-icon name="cross" size="16px" color="#6b7280" />
+          </view>
+        </view>
+
+        <view class="quantity-card">
+          <view class="quantity-card-head">
+            <text class="quantity-card-label">入库数量</text>
+            <text class="quantity-card-tip">输入 0 将移除该商品</text>
+          </view>
+          <view class="quantity-stepper">
+            <view
+              class="quantity-step-btn"
+              :class="{ 'is-disabled': Number(quantityDraft) <= 0 }"
+              hover-class="quantity-step-btn--hover"
+              @click="adjustQuantityDraft(-1)"
+            >
+              <text>−</text>
+            </view>
+            <view class="quantity-input-wrap">
+              <input
+                class="quantity-input"
+                type="number"
+                :value="quantityDraft"
+                maxlength="16"
+                placeholder="0"
+                @input="handleQuantityInput"
+              />
+              <text v-if="activeQuantityGoods?.unit" class="quantity-unit">{{ activeQuantityGoods.unit }}</text>
+            </view>
+            <view
+              class="quantity-step-btn quantity-step-btn--add"
+              hover-class="quantity-step-btn--add-hover"
+              @click="adjustQuantityDraft(1)"
+            >
+              <text>＋</text>
+            </view>
+          </view>
+          <view class="quantity-presets">
+            <view
+              v-for="delta in [5, 10, 50, 100]"
+              :key="delta"
+              class="quantity-preset-chip"
+              hover-class="quantity-preset-chip--hover"
+              @click="adjustQuantityDraft(delta)"
+            >
+              <text>+{{ delta }}</text>
+            </view>
+            <view
+              v-if="Number(quantityDraft) > 0"
+              class="quantity-preset-chip quantity-preset-chip--clear"
+              hover-class="quantity-preset-chip--hover"
+              @click="quantityDraft = '0'"
+            >
+              <text>清零</text>
+            </view>
+          </view>
+        </view>
+
+        <view class="quantity-sheet-actions">
+          <view class="quantity-cancel" hover-class="quantity-cancel--hover" @click="closeQuantitySheet">取消</view>
+          <view class="quantity-confirm" hover-class="quantity-confirm--hover" @click="confirmQuantity">
+            {{ Number(quantityDraft) === 0 ? '移除商品' : '确定' }}
+          </view>
+        </view>
+      </view>
+    </van-popup>
   </view>
 </template>
 
@@ -224,12 +307,18 @@ const showExpirySheet = ref(false)
 const activeExpiryIndex = ref<number | null>(null)
 const expiryMode = ref<'direct' | 'calculate'>('direct')
 const expiryDraft = ref({ expiryDate: '', productionDate: '', shelfLifeDays: '' })
+const showQuantitySheet = ref(false)
+const activeQuantityIndex = ref<number | null>(null)
+const quantityDraft = ref('')
 
 const totalQuantity = computed(() =>
   goods.value.reduce((total, item) => total + item.quantity, 0),
 )
 const activeExpiryProduct = computed(() =>
   activeExpiryIndex.value === null ? null : goods.value[activeExpiryIndex.value],
+)
+const activeQuantityGoods = computed(() =>
+  activeQuantityIndex.value === null ? null : goods.value[activeQuantityIndex.value],
 )
 const calculatedExpiryDate = computed(() =>
   calculateExpiryDate(
@@ -402,6 +491,47 @@ function decreaseGoods(index: number) {
   } else {
     goods.value[index].quantity -= 1
   }
+}
+
+function openQuantitySheet(index: number) {
+  const item = goods.value[index]
+  if (!item) return
+  activeQuantityIndex.value = index
+  quantityDraft.value = String(item.quantity)
+  showQuantitySheet.value = true
+}
+
+function handleQuantityInput(event: Event & { detail?: { value?: string } }) {
+  quantityDraft.value =
+    event.detail?.value ?? (event.target as HTMLInputElement | null)?.value ?? ''
+}
+
+function adjustQuantityDraft(delta: number) {
+  const current = Number(quantityDraft.value)
+  const base = Number.isSafeInteger(current) && current >= 0 ? current : 0
+  quantityDraft.value = String(Math.max(0, base + delta))
+}
+
+function closeQuantitySheet() {
+  showQuantitySheet.value = false
+}
+
+function confirmQuantity() {
+  const index = activeQuantityIndex.value
+  if (index === null || !goods.value[index]) return
+
+  const quantity = Number(quantityDraft.value)
+  if (!Number.isSafeInteger(quantity) || quantity < 0) {
+    uni.showToast({ title: '请输入有效的非负整数', icon: 'none' })
+    return
+  }
+
+  if (quantity === 0) {
+    goods.value.splice(index, 1)
+  } else {
+    goods.value[index].quantity = quantity
+  }
+  closeQuantitySheet()
 }
 
 async function scanAdd() {
@@ -847,6 +977,10 @@ async function save() {
   gap: 6rpx;
 }
 
+.goods-main--hover {
+  opacity: 0.78;
+}
+
 .goods-title-line {
   display: flex;
   align-items: baseline;
@@ -917,6 +1051,259 @@ async function save() {
 .expiry-sheet {
   padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
   box-sizing: border-box;
+}
+
+.quantity-sheet {
+  padding: 16rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  background: #ffffff;
+  box-sizing: border-box;
+}
+
+.sheet-grabber {
+  width: 64rpx;
+  height: 8rpx;
+  margin: 0 auto 20rpx;
+  border-radius: 999rpx;
+  background: #e5e7eb;
+}
+
+.quantity-sheet-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20rpx;
+}
+
+.quantity-sheet-title-wrap {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 10rpx;
+}
+
+.quantity-sheet-title {
+  color: #111827;
+  font-size: 32rpx;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.quantity-sheet-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.quantity-sheet-product {
+  color: #374151;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.quantity-sheet-sku {
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  background: #eef2ff;
+  color: #4f46e5;
+  font-size: 21rpx;
+  font-weight: 500;
+}
+
+.quantity-sheet-stock {
+  color: #8b929c;
+  font-size: 22rpx;
+}
+
+.quantity-sheet-close {
+  width: 56rpx;
+  height: 56rpx;
+  border-radius: 12rpx;
+  background: #f3f4f6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.quantity-sheet-close--hover {
+  background: #e5e7eb;
+}
+
+.quantity-card {
+  margin-top: 26rpx;
+  padding: 24rpx;
+  border: 1rpx solid #eef0f4;
+  border-radius: 16rpx;
+  background: #f8fafc;
+  box-sizing: border-box;
+}
+
+.quantity-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.quantity-card-label {
+  color: #1f2937;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.quantity-card-tip {
+  color: #9ca3af;
+  font-size: 22rpx;
+}
+
+.quantity-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  margin-top: 24rpx;
+}
+
+.quantity-step-btn {
+  width: 84rpx;
+  height: 84rpx;
+  border: 1rpx solid #d1d5db;
+  border-radius: 14rpx;
+  background: #ffffff;
+  color: #1f2937;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 36rpx;
+  font-weight: 500;
+  line-height: 1;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.quantity-step-btn--hover {
+  background: #f3f4f6;
+}
+
+.quantity-step-btn.is-disabled {
+  opacity: 0.38;
+}
+
+.quantity-step-btn--add {
+  border-color: #1f2937;
+  background: #1f2937;
+  color: #ffffff;
+}
+
+.quantity-step-btn--add-hover {
+  opacity: 0.88;
+}
+
+.quantity-input-wrap {
+  flex: 1;
+  min-width: 0;
+  height: 84rpx;
+  padding: 0 20rpx;
+  border: 1rpx solid #d1d5db;
+  border-radius: 14rpx;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10rpx;
+  box-sizing: border-box;
+}
+
+.quantity-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  color: #111827;
+  text-align: center;
+  font-size: 38rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.quantity-unit {
+  color: #6b7280;
+  font-size: 24rpx;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.quantity-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 22rpx;
+}
+
+.quantity-preset-chip {
+  height: 54rpx;
+  padding: 0 22rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 12rpx;
+  background: #ffffff;
+  color: #374151;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 23rpx;
+  font-weight: 600;
+  box-sizing: border-box;
+}
+
+.quantity-preset-chip--hover {
+  background: #f3f4f6;
+}
+
+.quantity-preset-chip--clear {
+  margin-left: auto;
+  border-color: #fee2e2;
+  background: #fef2f2;
+  color: #dc2626;
+}
+
+.quantity-sheet-actions {
+  display: flex;
+  gap: 16rpx;
+  margin-top: 28rpx;
+}
+
+.quantity-cancel,
+.quantity-confirm {
+  min-height: 86rpx;
+  border-radius: 16rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+
+.quantity-cancel {
+  width: 200rpx;
+  border: 1rpx solid #e5e7eb;
+  background: #ffffff;
+  color: #4b5563;
+}
+
+.quantity-cancel--hover {
+  background: #f9fafb;
+}
+
+.quantity-confirm {
+  flex: 1;
+  background: #1f2937;
+  color: #ffffff;
+}
+
+.quantity-confirm--hover {
+  opacity: 0.9;
 }
 
 .expiry-sheet-header {

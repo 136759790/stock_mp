@@ -118,29 +118,67 @@
 
     <van-popup :show="showSheet" position="bottom" round safe-area-inset-bottom @close="closeSheet">
       <view class="batch-sheet">
+        <view class="sheet-grabber" />
         <view class="sheet-header">
           <view class="sheet-title-wrap">
-            <text class="sheet-title">
-              {{ activeProduct?.name || (isTransferFlow ? '选择调拨批次' : '选择出库批次') }}{{ activeSku && activeSku.name !== '默认' ? ` (${activeSku.name})` : '' }}
-            </text>
-            <text class="sheet-subtitle">仓库：{{ warehouseName || '未选择' }} · 可用 {{ availableQuantity }} 件</text>
+            <text class="sheet-title">{{ isTransferFlow ? '设置调拨商品' : '设置出库商品' }}</text>
+            <view class="sheet-meta">
+              <text class="sheet-product-name">{{ activeProduct?.name || '选择商品' }}</text>
+              <text v-if="activeSku && activeSku.name !== '默认'" class="sheet-sku-tag">{{ activeSku.name }}</text>
+            </view>
+            <view class="sheet-stock-info">
+              <text class="sheet-warehouse">仓库：{{ warehouseName || '未选择' }}</text>
+              <text class="sheet-stock-value">可用 {{ availableQuantity }}{{ activeProduct?.unit ? ` ${activeProduct.unit}` : ' 件' }}</text>
+            </view>
           </view>
-          <view class="sheet-close" @click="closeSheet">×</view>
+          <view class="sheet-close" hover-class="sheet-close--hover" @click="closeSheet">
+            <van-icon name="cross" size="16px" color="#6b7280" />
+          </view>
         </view>
 
-        <view v-if="batchLoading" class="sheet-state">正在读取批次库存...</view>
-        <view v-else-if="batchError" class="sheet-error">{{ batchError }}</view>
+        <view v-if="batchLoading" class="sheet-state">
+          <van-loading type="spinner" size="20px" color="#1684fc" />
+          <text>正在读取批次库存...</text>
+        </view>
+        <view v-else-if="batchError" class="sheet-error">
+          <van-icon name="warning-o" size="18px" color="#dc2626" />
+          <text>{{ batchError }}</text>
+        </view>
         <view v-else-if="activeBatches.length === 0" class="sheet-state">
           {{ isTransferFlow ? '该仓库暂无可调拨批次' : '该仓库暂无可出库批次' }}
         </view>
         <template v-else>
-          <view class="quantity-section">
-            <text class="sheet-label">{{ isTransferFlow ? '调拨数量' : '出库数量' }}</text>
-            <view class="quantity-control">
-              <view class="quantity-button" @click="adjustQuantity(-1)">−</view>
-              <input class="quantity-input" type="number" :value="quantityInput"
-                @input="handleQuantityInput" />
-              <view class="quantity-button quantity-button--add" @click="adjustQuantity(1)">＋</view>
+          <view class="quantity-card">
+            <view class="quantity-card-head">
+              <text class="quantity-card-label">{{ isTransferFlow ? '调拨数量' : '出库数量' }}</text>
+              <text class="quantity-card-tip">最多 {{ availableQuantity }}{{ activeProduct?.unit ? ` ${activeProduct.unit}` : ' 件' }}</text>
+            </view>
+            <view class="quantity-stepper">
+              <view
+                class="quantity-step-btn"
+                :class="{ 'is-disabled': Number(quantityInput) <= 1 }"
+                hover-class="quantity-step-btn--hover"
+                @click="adjustQuantity(-1)"
+              >
+                <text>−</text>
+              </view>
+              <view class="quantity-input-wrap">
+                <input class="quantity-input" type="number" :value="quantityInput" maxlength="16"
+                  placeholder="1" @input="handleQuantityInput" />
+                <text v-if="activeProduct?.unit" class="quantity-unit">{{ activeProduct.unit }}</text>
+              </view>
+              <view class="quantity-step-btn quantity-step-btn--add"
+                :class="{ 'is-disabled': Number(quantityInput) >= availableQuantity }"
+                hover-class="quantity-step-btn--add-hover" @click="adjustQuantity(1)">
+                <text>＋</text>
+              </view>
+            </view>
+            <view class="quantity-presets">
+              <view v-for="delta in [5, 10, 50, 100]" :key="delta"
+                class="quantity-preset-chip" hover-class="quantity-preset-chip--hover"
+                @click="adjustQuantityPreset(delta)">
+                <text>+{{ delta }}</text>
+              </view>
             </view>
           </view>
 
@@ -171,7 +209,7 @@
         </template>
 
         <view v-if="!batchLoading && getCartEntry(activeProduct?._id || '', activeSku?.skuId)" class="sheet-actions">
-          <view class="sheet-remove" @click="removeActiveProduct">移除商品</view>
+          <view class="sheet-remove" hover-class="sheet-remove--hover" @click="removeActiveProduct">移除商品</view>
           <view v-if="!batchError && activeBatches.length" class="sheet-confirm" @click="confirmProduct">
             {{ selectedStrategy === 'manual' ? `确认 ${manualTotal} 件` : '确定' }}
           </view>
@@ -459,7 +497,13 @@ async function openProductSheet(item: InventoryItem, addOne = false, sku?: Produ
     })
     if (requestSequence !== batchRequestSequence) return
     activeBatches.value = result.batches
-      .filter((batch) => batch.status === 'active' && batch.remainingQuantity > 0)
+      .filter((batch) =>
+        batch.productId === item._id &&
+        (!activeSku.value?.skuId || batch.skuId === activeSku.value.skuId) &&
+        batch.warehouse === warehouseName.value &&
+        batch.status === 'active' &&
+        batch.remainingQuantity > 0,
+      )
       .sort((first, second) => first.createdAt - second.createdAt)
     const refreshedAllocations: StockBatchAllocation[] = []
     let allocationsChanged = false
@@ -509,7 +553,22 @@ function handleQuantityInput(event: Event) {
 
 function adjustQuantity(delta: number) {
   const current = Number(quantityInput.value) || 0
-  quantityInput.value = String(Math.max(1, current + delta))
+  const next = Math.max(1, current + delta)
+  if (delta > 0 && next > availableQuantity.value) {
+    uni.showToast({
+      title: `${isTransferFlow.value ? '调拨' : '出库'}数量超过该仓库可用库存`,
+      icon: 'none',
+    })
+    return
+  }
+  quantityInput.value = String(next)
+}
+
+function adjustQuantityPreset(delta: number) {
+  const current = Number(quantityInput.value) || 0
+  quantityInput.value = String(
+    Math.max(1, Math.min(availableQuantity.value, current + delta)),
+  )
 }
 
 function selectAutoStrategy(strategy: 'fifo' | 'expiry') {
@@ -1061,8 +1120,18 @@ function completeSelection() {
 
 .batch-sheet {
   max-height: 82vh;
-  padding: 28rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  padding: 16rpx 28rpx calc(28rpx + env(safe-area-inset-bottom));
+  background: #ffffff;
   box-sizing: border-box;
+}
+
+.sheet-grabber {
+  width: 64rpx;
+  height: 8rpx;
+  margin: 0 auto 20rpx;
+  border-radius: 999rpx;
+  background: #e5e7eb;
 }
 
 .sheet-header {
@@ -1070,47 +1139,80 @@ function completeSelection() {
   align-items: flex-start;
   justify-content: space-between;
   gap: 20rpx;
-  margin-bottom: 24rpx;
+  margin-bottom: 26rpx;
 }
 
 .sheet-title-wrap {
   min-width: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 8rpx;
+  gap: 10rpx;
 }
 
 .sheet-title {
-  color: #1f2937;
-  font-size: 30rpx;
+  color: #111827;
+  font-size: 32rpx;
   font-weight: 700;
+  line-height: 1.3;
 }
 
-.sheet-subtitle {
+.sheet-meta,
+.sheet-stock-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.sheet-product-name {
+  color: #374151;
+  font-size: 24rpx;
+  font-weight: 600;
+}
+
+.sheet-sku-tag {
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  background: #eef2ff;
+  color: #4f46e5;
+  font-size: 21rpx;
+  font-weight: 500;
+}
+
+.sheet-warehouse,
+.sheet-stock-value {
   color: #8b929c;
   font-size: 22rpx;
 }
 
+.sheet-stock-value {
+  color: #1684fc;
+  font-weight: 600;
+}
+
 .sheet-close {
-  width: 48rpx;
-  height: 48rpx;
+  width: 56rpx;
+  height: 56rpx;
   border-radius: 12rpx;
   background: #f3f4f6;
-  color: #6b7280;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 34rpx;
-  line-height: 1;
   flex-shrink: 0;
+}
+
+.sheet-close--hover {
+  background: #e5e7eb;
 }
 
 .sheet-state,
 .sheet-error {
-  min-height: 120rpx;
+  min-height: 144rpx;
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 12rpx;
   color: #8b929c;
   font-size: 24rpx;
 }
@@ -1120,9 +1222,137 @@ function completeSelection() {
   text-align: center;
 }
 
-.strategy-section,
-.quantity-section {
+.quantity-card {
+  margin-top: 4rpx;
+  padding: 24rpx;
+  border: 1rpx solid #eef0f4;
+  border-radius: 16rpx;
+  background: #f8fafc;
+  box-sizing: border-box;
+}
+
+.quantity-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.quantity-card-label {
+  color: #1f2937;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+.quantity-card-tip {
+  color: #9ca3af;
+  font-size: 22rpx;
+}
+
+.quantity-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
   margin-top: 24rpx;
+}
+
+.quantity-step-btn {
+  width: 84rpx;
+  height: 84rpx;
+  border: 1rpx solid #d1d5db;
+  border-radius: 14rpx;
+  background: #ffffff;
+  color: #1f2937;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 36rpx;
+  line-height: 1;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+.quantity-step-btn--hover {
+  background: #f3f4f6;
+}
+
+.quantity-step-btn.is-disabled {
+  opacity: 0.38;
+}
+
+.quantity-step-btn--add {
+  border-color: #1f2937;
+  background: #1f2937;
+  color: #ffffff;
+}
+
+.quantity-step-btn--add-hover {
+  opacity: 0.88;
+}
+
+.quantity-input-wrap {
+  flex: 1;
+  min-width: 0;
+  height: 84rpx;
+  padding: 0 20rpx;
+  border: 1rpx solid #d1d5db;
+  border-radius: 14rpx;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10rpx;
+  box-sizing: border-box;
+}
+
+.quantity-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  color: #111827;
+  text-align: center;
+  font-size: 38rpx;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.quantity-unit {
+  color: #6b7280;
+  font-size: 24rpx;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.quantity-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12rpx;
+  margin-top: 22rpx;
+}
+
+.quantity-preset-chip {
+  height: 54rpx;
+  padding: 0 22rpx;
+  border: 1rpx solid #e5e7eb;
+  border-radius: 12rpx;
+  background: #ffffff;
+  color: #374151;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 23rpx;
+  font-weight: 600;
+  box-sizing: border-box;
+}
+
+.quantity-preset-chip--hover {
+  background: #f3f4f6;
+}
+
+.strategy-section {
+  margin-top: 26rpx;
 }
 
 .sheet-label {
@@ -1168,43 +1398,6 @@ function completeSelection() {
   font-size: 21rpx;
 }
 
-.quantity-control {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 20rpx;
-  margin-top: 14rpx;
-}
-
-.quantity-button {
-  width: 60rpx;
-  height: 60rpx;
-  border: 1rpx solid #d1d5db;
-  border-radius: 10rpx;
-  background: #ffffff;
-  color: #1f2937;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 30rpx;
-  box-sizing: border-box;
-}
-
-.quantity-button--add {
-  border-color: #1f2937;
-  background: #1f2937;
-  color: #ffffff;
-}
-
-.quantity-input {
-  width: 160rpx;
-  height: 60rpx;
-  border-bottom: 1rpx solid #d1d5db;
-  color: #1f2937;
-  text-align: center;
-  font-size: 30rpx;
-}
-
 .manual-batch-row {
   min-height: 88rpx;
   margin-top: 22rpx;
@@ -1243,8 +1436,8 @@ function completeSelection() {
 
 .sheet-remove,
 .sheet-confirm {
-  min-height: 76rpx;
-  border-radius: 12rpx;
+  min-height: 86rpx;
+  border-radius: 16rpx;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1253,9 +1446,14 @@ function completeSelection() {
 }
 
 .sheet-remove {
-  padding: 0 22rpx;
+  padding: 0 26rpx;
   border: 1rpx solid #e5e7eb;
+  background: #ffffff;
   color: #6b7280;
+}
+
+.sheet-remove--hover {
+  background: #f9fafb;
 }
 
 .sheet-confirm {
