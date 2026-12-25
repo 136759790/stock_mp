@@ -40,6 +40,20 @@
       </view>
     </view>
 
+    <view v-if="!isEdit" class="location-option-card">
+      <van-checkbox
+        :value="locationManagementEnabled"
+        shape="square"
+        checked-color="#18181b"
+        @change="handleLocationManagementChange"
+      >
+        开启库位管理
+      </van-checkbox>
+      <text class="location-option-description">
+        开启后可在仓库下维护库位：入库选择存放库位，出库按批次库位扣减，调拨选择调入库位，盘点按库位核对和调整。开启后不能关闭；不勾选则继续使用仓库级库存方式。
+      </text>
+    </view>
+
     <text v-if="errorMessage" class="form-error">{{ errorMessage }}</text>
 
     <view class="footer-bar">
@@ -70,6 +84,7 @@ import { cloudService } from '@/services/CloudService'
 const authStore = useAuthStore()
 const isEdit = ref(false)
 const spaceName = ref('')
+const locationManagementEnabled = ref(false)
 const saving = ref(false)
 const errorMessage = ref('')
 const pendingAvatarTempUrl = ref('')
@@ -87,6 +102,7 @@ onLoad((options) => {
   spaceName.value = isEdit.value
     ? authStore.currentTenant?.tenantName || ''
     : ''
+  locationManagementEnabled.value = false
   pendingAvatarTempUrl.value = ''
   errorMessage.value = ''
   if (isEdit.value) {
@@ -100,6 +116,25 @@ onLoad((options) => {
 function handleNameInput(event: Event & { detail?: { value?: string } }) {
   spaceName.value = event.detail?.value ?? ''
   errorMessage.value = ''
+}
+
+function handleLocationManagementChange(event: unknown) {
+  const detail =
+    typeof event === 'object' && event !== null && 'detail' in event
+      ? event.detail
+      : event
+  if (typeof detail === 'boolean') {
+    locationManagementEnabled.value = detail
+    return
+  }
+  if (
+    typeof detail === 'object' &&
+    detail !== null &&
+    'value' in detail &&
+    typeof detail.value === 'boolean'
+  ) {
+    locationManagementEnabled.value = detail.value
+  }
 }
 
 function handleWechatAvatar(event: { detail?: { avatarUrl?: string } }) {
@@ -143,7 +178,7 @@ async function submit() {
       await authStore.updateTenant(name, tenantAvatarFileId)
       uni.showToast({ title: '空间资料已保存', icon: 'success' })
     } else {
-      const tenant = await authStore.createTenant(name)
+      const tenant = await authStore.createTenant(name, locationManagementEnabled.value)
       if (pendingAvatarTempUrl.value) {
         const tenantAvatarFileId = await cloudService.uploadFile(
           `st/tenant/avatar/${tenant.tenantId}.png`,
@@ -279,6 +314,24 @@ function returnFromPage() {
   border: 1rpx solid #e4e4e7;
   border-radius: 12rpx;
   background: #ffffff;
+}
+
+.location-option-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14rpx;
+  margin: 20rpx 28rpx 0;
+  padding: 22rpx 24rpx;
+  border: 1rpx solid #e4e4e7;
+  border-radius: 12rpx;
+  background: #ffffff;
+}
+
+.location-option-description {
+  padding-left: 52rpx;
+  color: #71717a;
+  font-size: 22rpx;
+  line-height: 1.6;
 }
 
 .form-row {

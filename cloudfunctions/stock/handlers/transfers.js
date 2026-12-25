@@ -15,6 +15,8 @@ const {
   getCreatedByName,
   makeStockDocumentCode,
   toStockRecord,
+  isWarehouseLocationManagementEnabled,
+  getActiveWarehouseLocation,
 } = require("../shared");
 
 async function handleTransferAction({ action, tenantId, openid, data }) {
@@ -86,6 +88,8 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
   if (notes.length > 500 || imageFileIds.length > 9) {
     return failure(400, "备注或图片凭证超出限制");
   }
+  const locationManagementEnabled =
+    await isWarehouseLocationManagementEnabled(tenantId);
   if (items.length === 0 || items.length > 100) {
     return failure(400, "请至少选择一个调拨商品");
   }
@@ -119,6 +123,43 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
     }
     itemKeys.add(itemKey);
 
+    let locationFields = {};
+    if (locationManagementEnabled) {
+      const sourceLocationId =
+        item && typeof item.sourceLocationId === "string"
+          ? item.sourceLocationId.trim()
+          : "";
+      const destinationLocationId =
+        item && typeof item.destinationLocationId === "string"
+          ? item.destinationLocationId.trim()
+          : "";
+      const [sourceLocation, destinationLocation] = await Promise.all([
+        sourceLocationId
+          ? getActiveWarehouseLocation(tenantId, sourceWarehouse, sourceLocationId)
+          : Promise.resolve(null),
+        getActiveWarehouseLocation(
+          tenantId,
+          destinationWarehouse,
+          destinationLocationId,
+        ),
+      ]);
+      if (!sourceLocation || !destinationLocation) {
+        return failure(400, `请选择${name || "调拨商品"}的有效调出和调入库位`);
+      }
+      locationFields = {
+        destinationWarehouseId: destinationLocation.warehouseId,
+        destinationLocationId,
+        destinationLocationName: destinationLocation.name,
+        ...(sourceLocation
+          ? {
+              sourceWarehouseId: sourceLocation.warehouseId,
+              sourceLocationId,
+              sourceLocationName: sourceLocation.name,
+            }
+          : {}),
+      };
+    }
+
     const entry = {
       productId,
       ...(skuId ? { skuId } : {}),
@@ -128,6 +169,7 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
       unit: typeof item.unit === "string" ? item.unit.trim() : "",
       quantity,
       outboundStrategy: strategy,
+      ...locationFields,
     };
 
     if (strategy === "manual") {
@@ -287,6 +329,9 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
         warehouse: sourceWarehouse,
         status: "active",
         remainingQuantity: _.gt(0),
+        ...(entry.sourceLocationId
+          ? { locationId: entry.sourceLocationId }
+          : {}),
       };
       if (entry.skuId) batchWhere.skuId = entry.skuId;
       const batchResult = await transaction
@@ -305,6 +350,13 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
         if (inboundA !== inboundB) return inboundA.localeCompare(inboundB);
         return Number(first.createdAt || 0) - Number(second.createdAt || 0);
       });
+      if (
+        locationManagementEnabled &&
+        batches.some((batch) => !batch.locationId || !batch.locationName)
+      ) {
+        await transaction.rollback();
+        return failure(409, `商品${entry.name}有批次尚未分配库位，请先完成库存迁移`);
+      }
 
       if (
         entry.outboundStrategy === "expiry" &&
@@ -375,6 +427,13 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
               productCode: entry.code,
               batchNo: sourceBatch.batchNo || "",
               warehouse: destinationWarehouse,
+              ...(entry.destinationLocationId
+                ? {
+                    warehouseId: entry.destinationWarehouseId,
+                    locationId: entry.destinationLocationId,
+                    locationName: entry.destinationLocationName,
+                  }
+                : {}),
               inboundDate: sourceBatch.inboundDate || date,
               productionDate: sourceBatch.productionDate || "",
               shelfLifeDays: Number(sourceBatch.shelfLifeDays || 0),
@@ -397,6 +456,14 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
           batchId: sourceBatch._id,
           destinationBatchId,
           batchNo,
+          ...(sourceBatch.locationId
+            ? {
+                sourceLocationId: sourceBatch.locationId,
+                sourceLocationName: sourceBatch.locationName || "",
+                destinationLocationId: entry.destinationLocationId,
+                destinationLocationName: entry.destinationLocationName,
+              }
+            : {}),
           quantity: allocation.quantity,
         });
         movementRows.push(
@@ -407,6 +474,8 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
             skuId: entry.skuId || "",
             skuName: entry.skuName || "默认规格",
             warehouse: sourceWarehouse,
+            locationId: sourceBatch.locationId || "",
+            locationName: sourceBatch.locationName || "",
             batchId: sourceBatch._id,
             batchNo,
             movementType: "transfer-out",
@@ -426,6 +495,8 @@ async function handleTransferAction({ action, tenantId, openid, data }) {
             skuId: entry.skuId || "",
             skuName: entry.skuName || "默认规格",
             warehouse: destinationWarehouse,
+            locationId: entry.destinationLocationId || "",
+            locationName: entry.destinationLocationName || "",
             batchId: destinationBatchId,
             batchNo,
             movementType: "transfer-in",

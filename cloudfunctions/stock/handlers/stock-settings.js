@@ -5,12 +5,14 @@ const {
   OPTION_COLLECTION,
   CONTACT_COLLECTION,
   WAREHOUSE_COLLECTION,
+  WAREHOUSE_LOCATION_COLLECTION,
   SETTING_COLLECTION,
   FIXED_STOCK_TYPES,
   ensureCollection,
   success,
   failure,
-  getCreatedByName
+  getCreatedByName,
+  isWarehouseLocationManagementEnabled,
 } = require("../shared");
 const {
   handleProductVisibilityAction,
@@ -217,9 +219,43 @@ async function handleStockSettingsAction({ action, event, openid, tenantId, memb
         createdAt: now,
         updatedAt: now,
       };
-      const result = await db.collection(WAREHOUSE_COLLECTION).add({
-        data: warehouse,
-      });
+      const locationManagementEnabled =
+        await isWarehouseLocationManagementEnabled(tenantId);
+      if (locationManagementEnabled) {
+        await ensureCollection(WAREHOUSE_LOCATION_COLLECTION);
+      }
+      const transaction = await db.startTransaction();
+      let result;
+      try {
+        result = await transaction.collection(WAREHOUSE_COLLECTION).add({
+          data: warehouse,
+        });
+        if (locationManagementEnabled) {
+          await transaction.collection(WAREHOUSE_LOCATION_COLLECTION).add({
+            data: {
+              tenantId,
+              warehouseId: result._id,
+              name: "默认库位",
+              code: "DEFAULT",
+              isDefault: true,
+              status: "active",
+              description: "仓库默认库位",
+              createdBy: openid,
+              createdByName,
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+        }
+        await transaction.commit();
+      } catch (error) {
+        try {
+          await transaction.rollback();
+        } catch (rollbackError) {
+          console.error("新增仓库事务回滚失败", rollbackError);
+        }
+        throw error;
+      }
       return success(
         {
           warehouse: {
@@ -325,6 +361,61 @@ async function handleStockSettingsAction({ action, event, openid, tenantId, memb
     return success(
       { option: { optionId: result._id, name, type } },
       "新增成功",
+    );
+  }
+
+  if (action === "updateStockOption") {
+    if (member.role !== "admin") {
+      return failure(403, "仅管理员可以编辑仓库资料");
+    }
+    if (data.type !== "warehouse") {
+      return failure(400, "仅支持编辑仓库资料");
+    }
+    const warehouseId =
+      typeof data.warehouseId === "string" ? data.warehouseId.trim() : "";
+    const contact =
+      typeof data.contact === "string" ? data.contact.trim() : "";
+    const description =
+      typeof data.description === "string" ? data.description.trim() : "";
+    if (!warehouseId) {
+      return failure(400, "仓库信息无效");
+    }
+    if (contact.length > 40) {
+      return failure(400, "联系人最多可输入 40 个字符");
+    }
+    if (description.length > 200) {
+      return failure(400, "描述最多可输入 200 个字符");
+    }
+
+    const warehouseResult = await db
+      .collection(WAREHOUSE_COLLECTION)
+      .where({ tenantId, _id: warehouseId })
+      .limit(1)
+      .get();
+    const warehouse = warehouseResult.data[0];
+    if (!warehouse) {
+      return failure(404, "仓库不存在或不属于当前空间");
+    }
+    const requestedName =
+      typeof data.name === "string" ? data.name.trim() : warehouse.name;
+    if (requestedName !== warehouse.name) {
+      return failure(400, "仓库名称暂不支持修改");
+    }
+
+    await db.collection(WAREHOUSE_COLLECTION).doc(warehouseId).update({
+      data: { contact, description, updatedAt: Date.now() },
+    });
+    return success(
+      {
+        option: {
+          optionId: warehouseId,
+          name: warehouse.name,
+          phone: contact,
+          address: description,
+          type: "warehouse",
+        },
+      },
+      "仓库资料已更新",
     );
   }
 

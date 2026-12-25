@@ -56,6 +56,12 @@
               <text v-if="!isMultiSku(item) && strategyLabel(getCartEntry(item._id, item.skus?.[0]?.skuId)?.outboundStrategy)" class="selection-strategy">
                 {{ strategyLabel(getCartEntry(item._id, item.skus?.[0]?.skuId)?.outboundStrategy) }}
               </text>
+              <text
+                v-if="locationManagementEnabled && getCartLocationName(getCartEntry(item._id, item.skus?.[0]?.skuId))"
+                class="selection-strategy"
+              >
+                {{ isTransferFlow ? '调出' : '出库' }}库位：{{ getCartLocationName(getCartEntry(item._id, item.skus?.[0]?.skuId)) }}
+              </text>
             </view>
 
             <view v-if="isMultiSku(item)" class="multi-sku-trigger" @click="toggleExpand(item._id)">
@@ -83,6 +89,12 @@
                 <text class="sku-sub-code">库存 {{ sku.quantity }}{{ item.unit ? ` ${item.unit}` : '' }}</text>
                 <text v-if="strategyLabel(getCartEntry(item._id, sku.skuId)?.outboundStrategy)" class="selection-strategy">
                   {{ strategyLabel(getCartEntry(item._id, sku.skuId)?.outboundStrategy) }}
+                </text>
+                <text
+                  v-if="locationManagementEnabled && getCartLocationName(getCartEntry(item._id, sku.skuId))"
+                  class="selection-strategy"
+                >
+                  {{ isTransferFlow ? '调出' : '出库' }}库位：{{ getCartLocationName(getCartEntry(item._id, sku.skuId)) }}
                 </text>
               </view>
               <view class="stepper">
@@ -136,6 +148,33 @@
           </view>
         </view>
 
+        <view
+          v-if="locationManagementEnabled"
+          class="location-select-row"
+        >
+          <text class="location-select-label">{{ isTransferFlow ? '调出库位' : '出库库位' }}</text>
+          <picker
+            mode="selector"
+            :range="activeLocations"
+            range-key="name"
+            :value="selectedLocationIndex"
+            @change="handleLocationChange"
+          >
+            <view class="location-select-control">
+              <text :class="{ 'location-select-placeholder': !activeLocationName }">
+                {{ activeLocationName || '请选择库位' }}
+              </text>
+              <van-icon name="arrow-down" size="14px" color="#8a9099" />
+            </view>
+          </picker>
+        </view>
+
+        <view
+          v-if="locationManagementEnabled && !activeLocations.length"
+          class="sheet-error"
+        >
+          {{ locationError || '该仓库暂无启用库位，请先在仓库管理中启用库位。' }}
+        </view>
         <view v-if="batchLoading" class="sheet-state">
           <van-loading type="spinner" size="20px" color="#1684fc" />
           <text>正在读取批次库存...</text>
@@ -143,6 +182,12 @@
         <view v-else-if="batchError" class="sheet-error">
           <van-icon name="warning-o" size="18px" color="#dc2626" />
           <text>{{ batchError }}</text>
+        </view>
+        <view
+          v-else-if="locationManagementEnabled && !activeLocationId"
+          class="sheet-state"
+        >
+          请先选择{{ isTransferFlow ? '调出' : '出库' }}库位
         </view>
         <view v-else-if="activeBatches.length === 0" class="sheet-state">
           {{ isTransferFlow ? '该仓库暂无可调拨批次' : '该仓库暂无可出库批次' }}
@@ -232,11 +277,14 @@ import { listInventory } from '@/services/inventory'
 import {
   listStockBatches,
   listStockProductGroups,
+  getWarehouseLocationSettings,
+  listWarehouseLocations,
   type OutboundRecordItem,
   type OutboundStrategy,
   type StockBatch,
   type StockBatchAllocation,
   type StockProductGroup,
+  type StockWarehouseLocation,
 } from '@/services/stock'
 import type { InventoryItem, ProductSku } from '@/types/inventory'
 
@@ -249,6 +297,12 @@ const keyword = ref('')
 const cart = ref<Record<string, OutboundRecordItem>>({})
 const expandedProductIds = ref<Record<string, boolean>>({})
 const warehouseName = ref('')
+const warehouseId = ref('')
+const locationManagementEnabled = ref(false)
+const activeLocations = ref<StockWarehouseLocation[]>([])
+const locationError = ref('')
+const activeLocationId = ref('')
+const activeLocationName = ref('')
 const isTransferFlow = ref(false)
 const showSheet = ref(false)
 const activeProduct = ref<InventoryItem | null>(null)
@@ -317,6 +371,13 @@ onLoad((pageOptions) => {
     } catch {
       warehouseName.value = pageOptions.warehouse
     }
+    if (typeof pageOptions?.warehouseId === 'string') {
+      try {
+        warehouseId.value = decodeURIComponent(pageOptions.warehouseId)
+      } catch {
+        warehouseId.value = pageOptions.warehouseId
+      }
+    }
   }
   try {
     const selected = typeof pageOptions?.selected === 'string'
@@ -345,6 +406,24 @@ onLoad((pageOptions) => {
             outboundStrategy: isOutboundStrategy(entry.outboundStrategy)
               ? entry.outboundStrategy
               : 'fifo',
+            ...(typeof entry.locationId === 'string'
+              ? { locationId: entry.locationId }
+              : {}),
+            ...(typeof entry.locationName === 'string'
+              ? { locationName: entry.locationName }
+              : {}),
+            ...(typeof entry.sourceLocationId === 'string'
+              ? { sourceLocationId: entry.sourceLocationId }
+              : {}),
+            ...(typeof entry.sourceLocationName === 'string'
+              ? { sourceLocationName: entry.sourceLocationName }
+              : {}),
+            ...(typeof entry.destinationLocationId === 'string'
+              ? { destinationLocationId: entry.destinationLocationId }
+              : {}),
+            ...(typeof entry.destinationLocationName === 'string'
+              ? { destinationLocationName: entry.destinationLocationName }
+              : {}),
             batchAllocations: Array.isArray(entry.batchAllocations)
               ? entry.batchAllocations.filter(isBatchAllocation)
               : [],
@@ -393,10 +472,22 @@ async function loadData(initialProductId: string, addOne: boolean, initialSkuId 
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
   try {
-    const [inventory, groupResult] = await Promise.all([
+    const [inventory, groupResult, locationSettings] = await Promise.all([
       listInventory(tenantId, warehouseName.value),
       listStockProductGroups(tenantId),
+      getWarehouseLocationSettings(tenantId),
     ])
+    locationManagementEnabled.value = locationSettings.locationManagementEnabled
+    if (locationManagementEnabled.value) {
+      if (!warehouseId.value) {
+        locationError.value = '仓库信息无效，无法加载库位'
+      } else {
+        const locationResult = await listWarehouseLocations(tenantId, warehouseId.value)
+        activeLocations.value = locationResult.locations.filter(
+          (location) => location.status === 'active',
+        )
+      }
+    }
     items.value = inventory
     groups.value = groupResult.groups
     if (initialProductId) {
@@ -416,6 +507,7 @@ async function loadData(initialProductId: string, addOne: boolean, initialSkuId 
       }
     }
   } catch (error) {
+    locationError.value = error instanceof Error ? error.message : '加载库位列表失败'
     uni.showToast({
       title: error instanceof Error ? error.message : '加载失败',
       icon: 'none',
@@ -439,6 +531,12 @@ function getCartEntry(productId: string, skuId?: string) {
   return cart.value[getCartKey(productId, skuId)]
 }
 
+function getCartLocationName(entry?: OutboundRecordItem) {
+  return isTransferFlow.value
+    ? entry?.sourceLocationName
+    : entry?.locationName
+}
+
 function getProductSelectedQuantity(item: InventoryItem) {
   return Object.values(cart.value)
     .filter((entry) => entry.productId === item._id)
@@ -460,7 +558,6 @@ function selectSecondary(groupId: string) {
 }
 
 async function openProductSheet(item: InventoryItem, addOne = false, sku?: ProductSku) {
-  const requestSequence = ++batchRequestSequence
   activeProduct.value = item
   activeSku.value = sku || (item.skus?.length === 1 ? item.skus[0] : null)
   activeBatches.value = []
@@ -468,6 +565,17 @@ async function openProductSheet(item: InventoryItem, addOne = false, sku?: Produ
   batchLoading.value = false
   showSheet.value = true
   const existing = getCartEntry(item._id, activeSku.value?.skuId)
+  const existingLocationId = isTransferFlow.value
+    ? existing?.sourceLocationId
+    : existing?.locationId
+  const existingLocation = activeLocations.value.find(
+    (location) => location.locationId === existingLocationId,
+  )
+  activeLocationId.value = existingLocation?.locationId || ''
+  activeLocationName.value = existingLocation?.name || ''
+  if (existingLocationId && !existingLocation && locationManagementEnabled.value) {
+    uni.showToast({ title: '原库位已停用，请重新选择库位', icon: 'none' })
+  }
   selectedStrategy.value = existing?.outboundStrategy || 'fifo'
   const startingQuantity = (existing?.quantity || 0) +
     (addOne && existing?.outboundStrategy !== 'manual' ? 1 : 0)
@@ -483,10 +591,25 @@ async function openProductSheet(item: InventoryItem, addOne = false, sku?: Produ
     return
   }
 
+  await loadActiveBatches()
+}
+
+async function loadActiveBatches() {
+  const requestSequence = ++batchRequestSequence
+  const item = activeProduct.value
   const tenantId = authStore.currentTenant?.tenantId
-  if (!tenantId) {
+  activeBatches.value = []
+  batchError.value = ''
+  if (!item || !tenantId) {
     batchError.value = '当前工作空间不可用'
     return
+  }
+  if (locationManagementEnabled.value) {
+    if (!activeLocations.value.length) {
+      batchError.value = locationError.value || '该仓库暂无启用库位'
+      return
+    }
+    if (!activeLocationId.value) return
   }
   batchLoading.value = true
   try {
@@ -494,6 +617,9 @@ async function openProductSheet(item: InventoryItem, addOne = false, sku?: Produ
       productId: item._id,
       ...(activeSku.value?.skuId ? { skuId: activeSku.value.skuId } : {}),
       warehouse: warehouseName.value,
+      ...(locationManagementEnabled.value && activeLocationId.value
+        ? { locationId: activeLocationId.value }
+        : {}),
     })
     if (requestSequence !== batchRequestSequence) return
     activeBatches.value = result.batches
@@ -501,6 +627,8 @@ async function openProductSheet(item: InventoryItem, addOne = false, sku?: Produ
         batch.productId === item._id &&
         (!activeSku.value?.skuId || batch.skuId === activeSku.value.skuId) &&
         batch.warehouse === warehouseName.value &&
+        (!locationManagementEnabled.value ||
+          batch.locationId === activeLocationId.value) &&
         batch.status === 'active' &&
         batch.remainingQuantity > 0,
       )
@@ -538,6 +666,24 @@ async function openProductSheet(item: InventoryItem, addOne = false, sku?: Produ
     if (requestSequence === batchRequestSequence) batchLoading.value = false
   }
 }
+
+function handleLocationChange(event: { detail?: { value?: string | number } }) {
+  const index = Number(event.detail?.value)
+  const location = activeLocations.value[index]
+  if (!location) return
+  activeLocationId.value = location.locationId
+  activeLocationName.value = location.name
+  manualBatchAllocations.value = []
+  selectedStrategy.value = 'fifo'
+  void loadActiveBatches()
+}
+
+const selectedLocationIndex = computed(() => {
+  const index = activeLocations.value.findIndex(
+    (location) => location.locationId === activeLocationId.value,
+  )
+  return Math.max(index, 0)
+})
 
 function closeSheet() {
   batchRequestSequence += 1
@@ -613,6 +759,9 @@ function navigateToBatchSelect(
     ...(sku?.skuId ? [`skuId=${encodeURIComponent(sku.skuId)}`] : []),
     `productName=${encodeURIComponent(sku && sku.name !== '默认' ? `${item.name} (${sku.name})` : item.name)}`,
     `warehouse=${encodeURIComponent(warehouseName.value)}`,
+    ...(locationManagementEnabled.value && activeLocationId.value
+      ? [`locationId=${encodeURIComponent(activeLocationId.value)}`]
+      : []),
     `maxQuantity=${maxQuantity}`,
     `selected=${selected}`,
     `applyToCart=${applyToCart ? '1' : '0'}`,
@@ -688,6 +837,13 @@ function strategyLabel(strategy?: OutboundStrategy) {
 function confirmProduct() {
   const item = activeProduct.value
   if (!item) return
+  if (
+    locationManagementEnabled.value &&
+    (!activeLocationId.value || !activeLocationName.value)
+  ) {
+    uni.showToast({ title: isTransferFlow.value ? '请选择调出库位' : '请选择出库库位', icon: 'none' })
+    return
+  }
   const quantity = Number(quantityInput.value)
   let batchAllocations: StockBatchAllocation[] | undefined
   if (selectedStrategy.value === 'manual') {
@@ -707,7 +863,14 @@ function confirmProduct() {
   }
   const sku = activeSku.value
   const key = getCartKey(item._id, sku?.skuId)
+  const existing = getCartEntry(item._id, sku?.skuId)
   cart.value[key] = {
+    ...(isTransferFlow.value && existing?.destinationLocationId
+      ? {
+          destinationLocationId: existing.destinationLocationId,
+          destinationLocationName: existing.destinationLocationName,
+        }
+      : {}),
     productId: item._id,
     ...(sku?.skuId ? { skuId: sku.skuId, skuName: sku.name } : {}),
     name: item.name,
@@ -715,6 +878,17 @@ function confirmProduct() {
     unit: item.unit,
     quantity,
     outboundStrategy: selectedStrategy.value,
+    ...(locationManagementEnabled.value
+      ? isTransferFlow.value
+        ? {
+            sourceLocationId: activeLocationId.value,
+            sourceLocationName: activeLocationName.value,
+          }
+        : {
+          locationId: activeLocationId.value,
+          locationName: activeLocationName.value,
+          }
+      : {}),
     ...(batchAllocations ? { batchAllocations } : {}),
   }
   closeSheet()
@@ -730,6 +904,18 @@ function removeActiveProduct() {
 function increaseProductQuantity(item: InventoryItem, sku?: ProductSku) {
   const key = getCartKey(item._id, sku?.skuId)
   const existing = cart.value[key]
+  if (locationManagementEnabled.value) {
+    if (existing?.outboundStrategy === 'manual') {
+      if (!existing.batchAllocations?.length) {
+        uni.showToast({ title: '请重新选择手动出库批次', icon: 'none' })
+        return
+      }
+      navigateToBatchSelect(item, existing.quantity + 1, existing.batchAllocations, true, sku)
+      return
+    }
+    void openProductSheet(item, true, sku)
+    return
+  }
   const current = existing?.quantity || 0
   const maxQuantity = sku ? sku.quantity : item.quantity
   if (current >= maxQuantity) {
@@ -752,6 +938,12 @@ function increaseProductQuantity(item: InventoryItem, sku?: ProductSku) {
     unit: item.unit,
     quantity: current + 1,
     outboundStrategy: existing?.outboundStrategy || 'fifo',
+    ...(existing?.locationId
+      ? {
+          locationId: existing.locationId,
+          locationName: existing.locationName,
+        }
+      : {}),
   }
 }
 
@@ -1204,6 +1396,37 @@ function completeSelection() {
 
 .sheet-close--hover {
   background: #e5e7eb;
+}
+
+.location-select-row {
+  display: flex;
+  min-height: 78rpx;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
+  margin-bottom: 20rpx;
+  padding: 0 18rpx;
+  border: 1rpx solid #e8edf5;
+  border-radius: 12rpx;
+  background: #f8fafc;
+}
+
+.location-select-label {
+  color: #374151;
+  font-size: 23rpx;
+  font-weight: 600;
+}
+
+.location-select-control {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  color: #315eb8;
+  font-size: 23rpx;
+}
+
+.location-select-placeholder {
+  color: #9ca3af;
 }
 
 .sheet-state,

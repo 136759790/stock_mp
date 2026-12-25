@@ -16,6 +16,9 @@
       <view v-for="batch in batches" :key="batch.batchId" class="batch-row">
         <view class="batch-info">
           <text class="batch-number">批次 {{ batch.batchNo || '未编号' }}</text>
+          <text v-if="locationManagementEnabled" class="batch-date">
+            库位 {{ batch.locationName || '未分配库位' }}
+          </text>
           <text class="batch-date">入库 {{ batch.inboundDate || formatBatchDate(batch.createdAt) }}</text>
           <text v-if="batch.expiryDate" class="batch-date">到期 {{ batch.expiryDate }}</text>
           <text class="batch-stock">剩余 {{ batch.remainingQuantity }} 件</text>
@@ -54,16 +57,23 @@
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
-import { listStockBatches, type StockBatch, type StockBatchAllocation } from '@/services/stock'
+import {
+  getWarehouseLocationSettings,
+  listStockBatches,
+  type StockBatch,
+  type StockBatchAllocation,
+} from '@/services/stock'
 
 const authStore = useAuthStore()
 const productId = ref('')
 const skuId = ref('')
 const productName = ref('')
 const warehouseName = ref('')
+const locationId = ref('')
 const maxQuantity = ref(0)
 const applyToCart = ref(false)
 const isTransferFlow = ref(false)
+const locationManagementEnabled = ref(false)
 const batches = ref<StockBatch[]>([])
 const selectedQuantities = ref<Record<string, number>>({})
 const loading = ref(false)
@@ -84,6 +94,7 @@ onLoad((options) => {
   skuId.value = typeof options?.skuId === 'string' ? decodeOption(options.skuId) : ''
   productName.value = decodeOption(options?.productName)
   warehouseName.value = decodeOption(options?.warehouse)
+  locationId.value = decodeOption(options?.locationId)
   const maxQuantityValue = Number(options?.maxQuantity)
   maxQuantity.value =
     Number.isSafeInteger(maxQuantityValue) && maxQuantityValue > 0 ? maxQuantityValue : 0
@@ -139,11 +150,16 @@ async function loadBatches(previousAllocations: StockBatchAllocation[]) {
 
   loading.value = true
   try {
-    const result = await listStockBatches(tenantId, {
-      productId: productId.value,
-      ...(skuId.value ? { skuId: skuId.value } : {}),
-      warehouse: warehouseName.value,
-    })
+    const [result, locationSettings] = await Promise.all([
+      listStockBatches(tenantId, {
+        productId: productId.value,
+        ...(skuId.value ? { skuId: skuId.value } : {}),
+        warehouse: warehouseName.value,
+        ...(locationId.value ? { locationId: locationId.value } : {}),
+      }),
+      getWarehouseLocationSettings(tenantId),
+    ])
+    locationManagementEnabled.value = locationSettings.locationManagementEnabled
     batches.value = result.batches
       .filter((batch) =>
         (!skuId.value || batch.skuId === skuId.value) &&

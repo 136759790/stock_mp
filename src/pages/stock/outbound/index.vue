@@ -103,10 +103,47 @@
               <text v-if="goodsItem.skuName && goodsItem.skuName !== '默认'" class="goods-sku-tag">{{ goodsItem.skuName }}</text>
             </view>
             <text class="goods-code">编号：{{ goodsItem.code || '未设置' }}</text>
+            <text v-if="locationManagementEnabled && goodsItem.locationName" class="goods-code">
+              库位：{{ goodsItem.locationName }}
+            </text>
           </view>
           <view class="goods-selection">
             <text class="goods-quantity">{{ goodsItem.quantity }} 件</text>
           </view>
+        </view>
+        <view
+          v-if="isPackageMode && locationManagementEnabled && goods.length"
+          class="package-location-list"
+        >
+          <view
+            v-for="item in goods"
+            :key="item.skuId ? `${item.productId}::${item.skuId}` : item.productId"
+            class="package-location-row"
+          >
+            <view class="package-location-copy">
+              <text class="package-location-name">{{ item.name }}</text>
+              <text class="package-location-quantity">出库 {{ item.quantity }} 件</text>
+            </view>
+            <picker
+              mode="selector"
+              :range="activeWarehouseLocations"
+              range-key="name"
+              :value="getLocationIndex(item.locationId)"
+              @change="handlePackageLocationChange(item, $event)"
+            >
+              <view class="package-location-picker">
+                {{ item.locationName || '请选择库位' }}
+                <van-icon name="arrow-down" size="13px" color="#8a9099" />
+              </view>
+            </picker>
+          </view>
+          <text v-if="locationLoading" class="location-hint">正在加载库位...</text>
+          <text v-else-if="locationError" class="location-hint location-hint--error">
+            {{ locationError }}
+          </text>
+          <text v-else-if="!activeWarehouseLocations.length" class="location-hint location-hint--error">
+            该仓库暂无启用库位，请先在仓库管理中启用库位。
+          </text>
         </view>
       </view>
     </view>
@@ -156,9 +193,12 @@ import { useAuthStore } from '@/stores/auth'
 import {
   createOutboundRecord,
   getStockCheckStatus,
+  getWarehouseLocationSettings,
   listStockContacts,
   listStockOptions,
+  listWarehouseLocations,
   listStockPackages,
+  type StockWarehouseLocation,
   type StockPackageTemplate,
   type OutboundRecordItem,
   type OutboundStrategy,
@@ -177,6 +217,11 @@ const date = ref(formatToday())
 const titleName = ref('销售出库')
 const customerName = ref('')
 const warehouseName = ref('')
+const warehouseId = ref('')
+const locationManagementEnabled = ref(false)
+const activeWarehouseLocations = ref<StockWarehouseLocation[]>([])
+const locationLoading = ref(false)
+const locationError = ref('')
 const recorderName = ref(authStore.profileName || '微信用户')
 const recorderId = ref(authStore.user?.userId || '')
 const goods = ref<OutboundRecordItem[]>([])
@@ -219,6 +264,28 @@ function formatToday() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`
 }
 
+function getLocationIndex(locationId?: string) {
+  const index = activeWarehouseLocations.value.findIndex(
+    (location) => location.locationId === locationId,
+  )
+  return Math.max(index, 0)
+}
+
+function handlePackageLocationChange(
+  item: OutboundRecordItem,
+  event: { detail?: { value?: string | number } },
+) {
+  const index = Number(event.detail?.value)
+  const location = activeWarehouseLocations.value[index]
+  if (!location) return
+  const key = item.skuId ? `${item.productId}::${item.skuId}` : item.productId
+  goods.value = goods.value.map((current) =>
+    (current.skuId ? `${current.productId}::${current.skuId}` : current.productId) === key
+      ? { ...current, locationId: location.locationId, locationName: location.name }
+      : current,
+  )
+}
+
 async function initializePage(productId: string, skuId: string) {
   await loadDefaultOptions()
   if (!productId) return
@@ -234,18 +301,46 @@ async function loadDefaultOptions() {
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
   try {
-    const [customers, warehouses] = await Promise.all([
+    const [customers, warehouses, locationSettings] = await Promise.all([
       listStockContacts(tenantId, 'customer'),
       listStockOptions(tenantId, 'warehouse'),
+      getWarehouseLocationSettings(tenantId),
     ])
+    locationManagementEnabled.value = locationSettings.locationManagementEnabled
     if (!customerName.value && customers.contacts.length) {
       customerName.value = customers.contacts[0].name
     }
     if (!warehouseName.value && warehouses.options.length) {
-      warehouseName.value = warehouses.options[0].name
+      const defaultWarehouse = warehouses.options[0]
+      warehouseName.value = defaultWarehouse.name
+      warehouseId.value = defaultWarehouse.optionId
+    }
+    if (locationManagementEnabled.value && warehouseId.value) {
+      await loadWarehouseLocations()
     }
   } catch (error) {
     console.error('加载出库默认选项失败', error)
+  }
+}
+
+async function loadWarehouseLocations() {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId || !warehouseId.value || !locationManagementEnabled.value) {
+    activeWarehouseLocations.value = []
+    return
+  }
+  activeWarehouseLocations.value = []
+  locationLoading.value = true
+  locationError.value = ''
+  try {
+    const result = await listWarehouseLocations(tenantId, warehouseId.value)
+    activeWarehouseLocations.value = result.locations.filter(
+      (location) => location.status === 'active',
+    )
+  } catch (error) {
+    locationError.value = error instanceof Error ? error.message : '加载库位列表失败'
+  } finally {
+    locationLoading.value = false
   }
 }
 
@@ -260,12 +355,21 @@ function openOption(mode: 'customer' | 'warehouse' | 'recorder' | 'outboundType'
 function handleOptionSelected(payload: {
   mode?: 'customer' | 'warehouse' | 'recorder' | 'outboundType'
   name?: string
+  optionId?: string
   recorderId?: string
 }) {
   if (!payload.name) return
   if (payload.mode === 'outboundType') titleName.value = payload.name
   if (payload.mode === 'customer') customerName.value = payload.name
-  if (payload.mode === 'warehouse' && payload.name !== warehouseName.value) {
+  if (
+    payload.mode === 'warehouse' &&
+    (payload.name !== warehouseName.value || payload.optionId !== warehouseId.value)
+  ) {
+    const applyWarehouse = () => {
+      warehouseName.value = payload.name || ''
+      warehouseId.value = payload.optionId || ''
+      void loadWarehouseLocations()
+    }
     if (goods.value.length > 0) {
       uni.showModal({
         title: '更换出货仓库',
@@ -275,12 +379,12 @@ function handleOptionSelected(payload: {
           if (result.confirm) {
             goods.value = []
             packageLines.value = []
-            warehouseName.value = payload.name || ''
+            applyWarehouse()
           }
         },
       })
     } else {
-      warehouseName.value = payload.name
+      applyWarehouse()
       openPendingProductSelection()
     }
   }
@@ -303,7 +407,7 @@ function openProductSelect(productId = '', addOne = false, skuId = '') {
     return
   }
   uni.navigateTo({
-    url: `/pages/stock/outbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}&warehouse=${encodeURIComponent(warehouseName.value)}${productId ? `&productId=${encodeURIComponent(productId)}&addOne=${addOne ? '1' : '0'}${skuId ? `&skuId=${encodeURIComponent(skuId)}` : ''}` : ''}`,
+    url: `/pages/stock/outbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}&warehouse=${encodeURIComponent(warehouseName.value)}&warehouseId=${encodeURIComponent(warehouseId.value)}${productId ? `&productId=${encodeURIComponent(productId)}&addOne=${addOne ? '1' : '0'}${skuId ? `&skuId=${encodeURIComponent(skuId)}` : ''}` : ''}`,
   })
 }
 
@@ -330,6 +434,12 @@ function handlePackagesSelected(
 
 function syncPackageGoods() {
   const expanded = new Map<string, OutboundRecordItem>()
+  const previous = new Map(
+    goods.value.map((item) => [
+      item.skuId ? `${item.productId}::${item.skuId}` : item.productId,
+      item,
+    ]),
+  )
   for (const packageLine of packageLines.value) {
     for (const component of packageLine.components) {
       const key = `${component.productId}::${component.skuId || ''}`
@@ -346,6 +456,12 @@ function syncPackageGoods() {
           code: component.code || '',
           unit: component.unit || '',
           quantity,
+          ...(previous.get(key)?.locationId
+            ? {
+                locationId: previous.get(key)?.locationId,
+                locationName: previous.get(key)?.locationName,
+              }
+            : {}),
           outboundStrategy: 'fifo',
         })
       }
@@ -579,6 +695,13 @@ async function save() {
     uni.showToast({ title: '请选择出货仓库', icon: 'none' })
     return
   }
+  if (
+    locationManagementEnabled.value &&
+    goods.value.some((item) => !item.locationId)
+  ) {
+    uni.showToast({ title: '请为每种出库商品选择库位', icon: 'none' })
+    return
+  }
   if (isPackageMode.value ? packageLines.value.length === 0 : goods.value.length === 0) {
     uni.showToast({ title: isPackageMode.value ? '请至少添加一个套餐' : '请至少添加一个商品', icon: 'none' })
     return
@@ -705,6 +828,14 @@ async function save() {
 .goods-selection { display: flex; flex-direction: column; align-items: flex-end; gap: 6rpx; flex-shrink: 0; }
 .goods-quantity { color: #1f2937; font-size: 24rpx; font-weight: 700; }
 .goods-price { color: #6b7280; font-size: 20rpx; line-height: 1.35; }
+.package-location-list { padding: 8rpx 24rpx 18rpx; border-top: 1rpx solid #f0f1f3; }
+.package-location-row { min-height: 80rpx; display: flex; align-items: center; justify-content: space-between; gap: 16rpx; border-bottom: 1rpx solid #f0f1f3; }
+.package-location-copy { min-width: 0; display: flex; flex-direction: column; gap: 4rpx; }
+.package-location-name { color: #1f2937; font-size: 23rpx; font-weight: 600; }
+.package-location-quantity, .location-hint { color: #8b929c; font-size: 20rpx; }
+.package-location-picker { display: flex; align-items: center; gap: 8rpx; max-width: 280rpx; color: #315eb8; font-size: 21rpx; }
+.location-hint { display: block; padding-top: 12rpx; }
+.location-hint--error { color: #dc2626; }
 .package-stepper { display: flex; flex-shrink: 0; align-items: center; gap: 8rpx; }
 .package-step-button { display: flex; width: 40rpx; height: 40rpx; align-items: center; justify-content: center; border-radius: 8rpx; background: #f3f4f6; color: #4b5563; font-size: 22rpx; line-height: 1; }
 .package-step-button--add { background: #eff6ff; color: #2563eb; }

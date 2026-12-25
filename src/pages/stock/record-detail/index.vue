@@ -96,6 +96,10 @@
               <text class="item-info-label">批次</text>
               <text class="item-info-value">{{ item.batchNo }}</text>
             </view>
+            <view v-if="item.locationName" class="item-info-row">
+              <text class="item-info-label">库位</text>
+              <text class="item-info-value">{{ item.locationName }}</text>
+            </view>
             <view v-if="item.productionDate" class="item-info-row">
               <text class="item-info-label">生产日期</text>
               <text class="item-info-value">{{ item.productionDate }}</text>
@@ -111,14 +115,20 @@
               <text class="item-info-value">{{ outboundStrategyLabel(item.outboundStrategy) }}</text>
             </view>
             <view v-for="allocation in item.batchAllocations || []" :key="allocation.batchId" class="item-info-row">
-              <text class="item-info-label">批次 {{ allocation.batchNo || '未编号' }}</text>
+              <text class="item-info-label">
+                {{ allocation.locationName ? `${allocation.locationName} · ${allocation.batchNo || '未编号'}` : `批次 ${allocation.batchNo || '未编号'}` }}
+              </text>
               <text class="item-info-value">{{ allocation.quantity }} 件</text>
             </view>
           </template>
           <template v-else>
             <view v-for="allocation in item.batchAllocations || []" :key="allocation.destinationBatchId || allocation.batchId" class="item-info-row">
-              <text class="item-info-label">批次 {{ allocation.batchNo || '未编号' }}</text>
-              <text class="item-info-value">{{ allocation.quantity }} 件</text>
+              <text class="item-info-label">
+                {{ allocation.batchNo || '未编号' }}
+              </text>
+              <text class="item-info-value">
+                {{ allocation.sourceLocationName || allocation.locationName || '未分配库位' }} → {{ allocation.destinationLocationName || '未分配库位' }} · {{ allocation.quantity }} 件
+              </text>
             </view>
           </template>
         </view>
@@ -204,6 +214,8 @@ interface DetailItem {
   unit?: string
   quantity: number
   batchNo?: string
+  locationId?: string
+  locationName?: string
   productionDate?: string
   expiryDate?: string
   outboundStrategy?: OutboundStrategy
@@ -249,6 +261,8 @@ const detailItems = computed<DetailItem[]>(() => {
       unit: item.unit,
       quantity: item.quantity,
       batchNo: item.batchNo,
+      locationId: item.locationId,
+      locationName: item.locationName,
       productionDate: item.productionDate,
       expiryDate: item.expiryDate,
     }))

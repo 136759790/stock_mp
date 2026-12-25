@@ -79,6 +79,19 @@
             <text v-if="item.skuName && item.skuName !== '默认'" class="goods-sku">
               {{ item.skuName }}
             </text>
+            <text v-if="locationManagementEnabled" class="goods-batch">
+              调出库位：{{ item.sourceLocationName || '未选择' }}
+            </text>
+            <picker
+              v-if="locationManagementEnabled"
+              :range="destinationLocationNames"
+              :value="destinationLocationIndex(item.destinationLocationId)"
+              @change="handleDestinationLocationChange(index, $event)"
+            >
+              <view class="location-picker">
+                {{ destinationLocationName(item.destinationLocationId) || '请选择调入库位' }}　›
+              </view>
+            </picker>
             <text class="goods-batch">
               {{ item.batchAllocations?.length
                 ? `已分配 ${item.batchAllocations.length} 个批次`
@@ -159,19 +172,33 @@ import { cloudService } from '@/services/CloudService'
 import { listInventory } from '@/services/inventory'
 import {
   createStockTransferRecord,
+  getWarehouseLocationSettings,
   getStockCheckStatus,
   listStockOptions,
+  listWarehouseLocations,
   type OutboundRecordItem,
   type StockOption,
+  type StockWarehouseLocation,
 } from '@/services/stock'
 
 const PRODUCTS_EVENT = 'stock:transfer-products-selected'
+type TransferItem = OutboundRecordItem & {
+  sourceLocationId?: string
+  sourceLocationName?: string
+  destinationLocationId?: string
+  destinationLocationName?: string
+}
 const authStore = useAuthStore()
 const date = ref(formatToday())
 const warehouses = ref<StockOption[]>([])
 const sourceWarehouse = ref('')
 const destinationWarehouse = ref('')
-const goods = ref<OutboundRecordItem[]>([])
+const goods = ref<TransferItem[]>([])
+const locationManagementEnabled = ref(false)
+const sourceLocations = ref<StockWarehouseLocation[]>([])
+const destinationLocations = ref<StockWarehouseLocation[]>([])
+const locationsLoading = ref(false)
+const sourceLocationsLoading = ref(false)
 const notes = ref('')
 const evidenceUrls = ref<string[]>([])
 const evidenceFileIds = ref<string[]>([])
@@ -184,8 +211,20 @@ const sourceWarehouseIndex = computed(() =>
 const destinationWarehouseIndex = computed(() =>
   Math.max(0, warehouses.value.findIndex((warehouse) => warehouse.name === destinationWarehouse.value)),
 )
+const destinationLocationNames = computed(() =>
+  destinationLocations.value
+    .filter((location) => location.status === 'active')
+    .map((location) => location.name),
+)
 const canSelectGoods = computed(
-  () => Boolean(sourceWarehouse.value && destinationWarehouse.value && sourceWarehouse.value !== destinationWarehouse.value),
+  () =>
+    Boolean(
+      sourceWarehouse.value &&
+        destinationWarehouse.value &&
+        sourceWarehouse.value !== destinationWarehouse.value &&
+        (!locationManagementEnabled.value ||
+          (!locationsLoading.value && !sourceLocationsLoading.value)),
+    ),
 )
 const totalQuantity = computed(() =>
   goods.value.reduce((total, item) => total + item.quantity, 0),
@@ -211,8 +250,18 @@ async function loadWarehouses() {
   if (!tenantId) return
   loadingWarehouses.value = true
   try {
-    const result = await listStockOptions(tenantId, 'warehouse')
+    const [result, locationSettings] = await Promise.all([
+      listStockOptions(tenantId, 'warehouse'),
+      getWarehouseLocationSettings(tenantId),
+    ])
     warehouses.value = result.options
+    locationManagementEnabled.value = locationSettings.locationManagementEnabled
+    if (locationManagementEnabled.value) {
+      await Promise.all([
+        sourceWarehouse.value ? loadSourceLocations() : Promise.resolve(),
+        destinationWarehouse.value ? loadDestinationLocations() : Promise.resolve(),
+      ])
+    }
   } catch (error) {
     uni.showToast({
       title: error instanceof Error ? error.message : '加载仓库列表失败',
@@ -239,15 +288,21 @@ function handleSourceWarehouseChange(event: { detail: { value: string | number }
         if (result.confirm) {
           goods.value = []
           sourceWarehouse.value = warehouse
+          if (locationManagementEnabled.value) {
+            void loadSourceLocations(true)
+          }
         }
       },
     })
     return
   }
   sourceWarehouse.value = warehouse
+  if (locationManagementEnabled.value) {
+    void loadSourceLocations(true)
+  }
 }
 
-function handleDestinationWarehouseChange(event: { detail: { value: string | number } }) {
+async function handleDestinationWarehouseChange(event: { detail: { value: string | number } }) {
   const warehouse = warehouses.value[Number(event.detail.value)]?.name || ''
   if (!warehouse || warehouse === destinationWarehouse.value) return
   if (warehouse === sourceWarehouse.value) {
@@ -255,21 +310,141 @@ function handleDestinationWarehouseChange(event: { detail: { value: string | num
     return
   }
   destinationWarehouse.value = warehouse
+  if (locationManagementEnabled.value) {
+    try {
+      await loadDestinationLocations(true)
+    } catch (error) {
+      uni.showToast({
+        title: error instanceof Error ? error.message : '加载调入库位失败',
+        icon: 'none',
+      })
+    }
+  }
+}
+
+async function loadDestinationLocations(reset = false) {
+  const tenantId = authStore.currentTenant?.tenantId
+  const selectedWarehouse = warehouses.value.find(
+    (warehouse) => warehouse.name === destinationWarehouse.value,
+  )
+  if (!tenantId || !selectedWarehouse) {
+    destinationLocations.value = []
+    return
+  }
+  if (reset) {
+    destinationLocations.value = []
+    goods.value = goods.value.map((item) => ({
+      ...item,
+      destinationLocationId: undefined,
+      destinationLocationName: undefined,
+    }))
+  }
+  locationsLoading.value = true
+  try {
+    const result = await listWarehouseLocations(tenantId, selectedWarehouse.optionId)
+    destinationLocations.value = result.locations
+    const defaultLocation =
+      result.locations.find((location) => location.isDefault && location.status === 'active') ||
+      result.locations.find((location) => location.status === 'active')
+    if (reset) {
+      goods.value = goods.value.map((item) => ({
+        ...item,
+        destinationLocationId: defaultLocation?.locationId,
+        destinationLocationName: defaultLocation?.name,
+      }))
+    } else {
+      goods.value = goods.value.map((item) => ({
+        ...item,
+        destinationLocationId:
+          item.destinationLocationId ||
+          defaultLocation?.locationId,
+        destinationLocationName:
+          item.destinationLocationName ||
+          defaultLocation?.name,
+      }))
+    }
+  } finally {
+    locationsLoading.value = false
+  }
+}
+
+async function loadSourceLocations(reset = false) {
+  const tenantId = authStore.currentTenant?.tenantId
+  const selectedWarehouse = warehouses.value.find(
+    (warehouse) => warehouse.name === sourceWarehouse.value,
+  )
+  if (!tenantId || !selectedWarehouse) {
+    sourceLocations.value = []
+    return
+  }
+  if (reset) {
+    sourceLocations.value = []
+    goods.value = goods.value.map((item) => ({
+      ...item,
+      sourceLocationId: undefined,
+      sourceLocationName: undefined,
+    }))
+  }
+  sourceLocationsLoading.value = true
+  try {
+    const result = await listWarehouseLocations(tenantId, selectedWarehouse.optionId)
+    sourceLocations.value = result.locations
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '加载调出库位失败',
+      icon: 'none',
+    })
+  } finally {
+    sourceLocationsLoading.value = false
+  }
+}
+
+function destinationLocationIndex(locationId?: string) {
+  const activeLocations = destinationLocations.value.filter(
+    (location) => location.status === 'active',
+  )
+  return Math.max(
+    0,
+    activeLocations.findIndex((location) => location.locationId === locationId),
+  )
+}
+
+function destinationLocationName(locationId?: string) {
+  return destinationLocations.value.find(
+    (location) => location.locationId === locationId && location.status === 'active',
+  )?.name || ''
+}
+
+function handleDestinationLocationChange(
+  itemIndex: number,
+  event: { detail: { value: string | number } },
+) {
+  const activeLocations = destinationLocations.value.filter(
+    (location) => location.status === 'active',
+  )
+  const location = activeLocations[Number(event.detail.value)]
+  const item = goods.value[itemIndex]
+  if (!location || !item) return
+  item.destinationLocationId = location.locationId
+  item.destinationLocationName = location.name
 }
 
 function openProductSelect(productId = '', addOne = false, skuId = '') {
   if (!canSelectGoods.value) {
-    uni.showToast({ title: '请先选择不同的调出仓库和调入仓库', icon: 'none' })
+    uni.showToast({ title: '请先选择调出与调入仓库', icon: 'none' })
     return
   }
+  const sourceWarehouseOption = warehouses.value.find(
+    (warehouse) => warehouse.name === sourceWarehouse.value,
+  )
   uni.navigateTo({
-    url: `/pages/stock/outbound/product-select/index?workflow=transfer&selected=${encodeURIComponent(JSON.stringify(goods.value))}&warehouse=${encodeURIComponent(sourceWarehouse.value)}${productId ? `&productId=${encodeURIComponent(productId)}&addOne=${addOne ? '1' : '0'}${skuId ? `&skuId=${encodeURIComponent(skuId)}` : ''}` : ''}`,
+    url: `/pages/stock/outbound/product-select/index?workflow=transfer&selected=${encodeURIComponent(JSON.stringify(goods.value))}&warehouse=${encodeURIComponent(sourceWarehouse.value)}&warehouseId=${encodeURIComponent(sourceWarehouseOption?.optionId || '')}${productId ? `&productId=${encodeURIComponent(productId)}&addOne=${addOne ? '1' : '0'}${skuId ? `&skuId=${encodeURIComponent(skuId)}` : ''}` : ''}`,
   })
 }
 
 async function scanAdd() {
   if (!canSelectGoods.value) {
-    uni.showToast({ title: '请先选择不同的调出仓库和调入仓库', icon: 'none' })
+    uni.showToast({ title: '请先选择调出与调入仓库', icon: 'none' })
     return
   }
   uni.scanCode({
@@ -311,7 +486,20 @@ async function scanAdd() {
 }
 
 function handleProductsSelected(items: OutboundRecordItem[]) {
-  goods.value = items.map((item) => ({ ...item }))
+  const defaultLocation =
+    destinationLocations.value.find((location) => location.isDefault && location.status === 'active') ||
+    destinationLocations.value.find((location) => location.status === 'active')
+  goods.value = items.map((item) => ({
+    ...item,
+    ...(locationManagementEnabled.value && defaultLocation
+      ? {
+          destinationLocationId:
+            item.destinationLocationId || defaultLocation.locationId,
+          destinationLocationName:
+            item.destinationLocationName || defaultLocation.name,
+        }
+      : {}),
+  }))
 }
 
 function handleDateChange(event: { detail?: { value?: string } }) {
@@ -362,12 +550,37 @@ async function uploadEvidence(tenantId: string) {
 
 async function saveTransfer() {
   if (saving.value) return
+  if (
+    locationManagementEnabled.value &&
+    (locationsLoading.value || sourceLocationsLoading.value)
+  ) {
+    uni.showToast({ title: '库位列表正在加载，请稍后提交', icon: 'none' })
+    return
+  }
   if (!canSelectGoods.value) {
     uni.showToast({ title: '请选择不同的调出仓库和调入仓库', icon: 'none' })
     return
   }
   if (!goods.value.length) {
     uni.showToast({ title: '请至少选择一种货物', icon: 'none' })
+    return
+  }
+  if (
+    locationManagementEnabled.value &&
+    goods.value.some((item) =>
+      !sourceLocations.value.some(
+        (location) =>
+          location.locationId === item.sourceLocationId &&
+          location.status === 'active',
+      ) ||
+      !destinationLocations.value.some(
+        (location) =>
+          location.locationId === item.destinationLocationId &&
+          location.status === 'active',
+      ),
+    )
+  ) {
+    uni.showToast({ title: '请为每种商品选择有效的调出和调入库位', icon: 'none' })
     return
   }
   const tenantId = authStore.currentTenant?.tenantId

@@ -455,6 +455,45 @@
       }
     },
     {
+      "path": "pages/profile/warehouse-locations/index",
+      "style": {
+        "navigationBarTitleText": "仓库库位管理",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index"
+        }
+      }
+    },
+    {
+      "path": "pages/profile/warehouses/index",
+      "style": {
+        "navigationBarTitleText": "仓库管理",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index"
+        }
+      }
+    },
+    {
+      "path": "pages/profile/warehouse-detail/index",
+      "style": {
+        "navigationBarTitleText": "仓库详情",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index"
+        }
+      }
+    },
+    {
       "path": "pages/profile/approval-settings/index",
       "style": {
         "navigationBarTitleText": "流程设置",
@@ -519,6 +558,7 @@
         "usingComponents": {
           "van-button": "/wxcomponents/vant/button/index",
           "van-cell-group": "/wxcomponents/vant/cell-group/index",
+          "van-checkbox": "/wxcomponents/vant/checkbox/index",
           "van-field": "/wxcomponents/vant/field/index",
           "van-icon": "/wxcomponents/vant/icon/index"
         }

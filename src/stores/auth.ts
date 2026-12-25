@@ -310,12 +310,15 @@ export const useAuthStore = defineStore('auth', () => {
     saveAuthCache()
   }
 
-  async function createTenant(name: string): Promise<StockTenant> {
+  async function createTenant(
+    name: string,
+    locationManagementEnabled = false,
+  ): Promise<StockTenant> {
     if (!isAuthenticated.value) {
       throw new Error('请先完成登录')
     }
 
-    const result = await createStockTenant(name)
+    const result = await createStockTenant(name, locationManagementEnabled)
     if (!result.tenant?.tenantId) {
       throw new Error('创建租户响应数据格式无效')
     }

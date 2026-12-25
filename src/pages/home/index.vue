@@ -109,6 +109,13 @@
             <text class="action-title">调拨</text>
           </view>
 
+          <view class="action-card" hover-class="action-card--hover" @click="openWarehouses">
+            <view class="action-icon warehouse">
+              <van-icon name="logistics" size="22px" color="#0d9488" />
+            </view>
+            <text class="action-title">仓库</text>
+          </view>
+
           <view class="action-card" hover-class="action-card--hover" @click="handleTodoClick">
             <view class="action-icon approve">
               <van-icon name="todo-list-o" size="22px" color="#1684fc" />
@@ -259,6 +266,10 @@ function handleCheck() {
 
 function handleTransfer() {
   uni.navigateTo({ url: '/pages/stock/transfer/index' })
+}
+
+function openWarehouses() {
+  uni.navigateTo({ url: '/pages/profile/warehouses/index' })
 }
 
 function openQuickCreate() {
@@ -534,6 +545,10 @@ function handleTodoClick() {
 .action-icon.approve {
   position: relative;
   background: #edf5ff;
+}
+
+.action-icon.warehouse {
+  background: #e6f7f5;
 }
 
 .action-badge {

@@ -37,6 +37,22 @@
     </view>
 
     <view class="section-heading">
+      <text class="section-title">仓库资料</text>
+    </view>
+    <view class="menu-card">
+      <view class="menu-row" hover-class="menu-row--hover" @click="openWarehouses">
+        <view class="menu-icon">
+          <van-icon name="logistics" size="22px" color="#1f2937" />
+        </view>
+        <view class="menu-copy">
+          <text class="menu-title">仓库管理</text>
+          <text class="menu-description">管理仓库资料及仓库下的库位</text>
+        </view>
+        <van-icon name="arrow" size="16px" color="#a1a7b0" />
+      </view>
+    </view>
+
+    <view class="section-heading">
       <text class="section-title">业务流程</text>
     </view>
     <view class="menu-card">
@@ -68,6 +84,10 @@ function openProductGroups() {
 function openProductVisibility() {
   if (!isAdmin.value) return
   uni.navigateTo({ url: '/pages/profile/product-visibility/index' })
+}
+
+function openWarehouses() {
+  uni.navigateTo({ url: '/pages/profile/warehouses/index' })
 }
 
 function openApprovalSettings() {

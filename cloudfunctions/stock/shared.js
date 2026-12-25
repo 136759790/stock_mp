@@ -20,6 +20,7 @@ const GROUP_COLLECTION = "st_groups";
 const OPTION_COLLECTION = "st_stock_options";
 const CONTACT_COLLECTION = "st_contacts";
 const WAREHOUSE_COLLECTION = "st_warehouses";
+const WAREHOUSE_LOCATION_COLLECTION = "st_warehouse_locations";
 const RECORD_COLLECTION = "st_stock_records";
 const BATCH_COLLECTION = "st_stock_batches";
 const CHECK_COLLECTION = "st_stock_checks";
@@ -205,6 +206,36 @@ async function addStockMovement(transaction, movement) {
   await transaction.collection(MOVEMENT_COLLECTION).add({
     data: makeStockMovement(movement),
   });
+}
+
+async function isWarehouseLocationManagementEnabled(tenantId) {
+  const tenantResult = await db.collection(TENANT_COLLECTION).doc(tenantId).get();
+  return tenantResult.data?.locationManagementEnabled === true;
+}
+
+async function getActiveWarehouseLocation(tenantId, warehouseName, locationId) {
+  if (!warehouseName || !locationId) return null;
+  const [warehouseResult, locationResult] = await Promise.all([
+    db.collection(WAREHOUSE_COLLECTION)
+      .where({ tenantId, name: warehouseName })
+      .limit(1)
+      .get(),
+    db.collection(WAREHOUSE_LOCATION_COLLECTION)
+      .where({ _id: locationId, tenantId })
+      .limit(1)
+      .get(),
+  ]);
+  const warehouse = warehouseResult.data[0];
+  const location = locationResult.data[0];
+  if (
+    !warehouse ||
+    !location ||
+    location.warehouseId !== warehouse._id ||
+    location.status !== "active"
+  ) {
+    return null;
+  }
+  return { ...location, warehouse };
 }
 
 async function backfillProductStockMovements(tenantId, productId) {
@@ -512,6 +543,8 @@ async function buildStockCheckSnapshots(tenantId, selectedItems, warehouse = "")
         skuName: batch.skuName || "",
         batchNo: batch.batchNo || "",
         warehouse: batch.warehouse || "",
+        locationId: batch.locationId || "",
+        locationName: batch.locationName || "",
         quantity: Number(batch.remainingQuantity || 0),
         expiryDate: batch.expiryDate || "",
       }));
@@ -961,6 +994,7 @@ module.exports = {
   OPTION_COLLECTION,
   CONTACT_COLLECTION,
   WAREHOUSE_COLLECTION,
+  WAREHOUSE_LOCATION_COLLECTION,
   RECORD_COLLECTION,
   BATCH_COLLECTION,
   CHECK_COLLECTION,
@@ -979,6 +1013,8 @@ module.exports = {
   ensureCollection,
   makeStockMovement,
   addStockMovement,
+  isWarehouseLocationManagementEnabled,
+  getActiveWarehouseLocation,
   backfillProductStockMovements,
   getAllQueryData,
   buildStockCheckSnapshots,

@@ -48,8 +48,12 @@
       </view>
 
       <view v-else class="goods-list">
-        <view v-for="(goodsItem, index) in goods" :key="goodsItem.skuId ? `${goodsItem.productId}::${goodsItem.skuId}` : goodsItem.productId" class="goods-row"
-          :class="{ 'has-divider': index < goods.length - 1 }">
+        <view
+          v-for="(goodsItem, index) in goods"
+          :key="goodsItem.skuId ? `${goodsItem.productId}::${goodsItem.skuId}` : goodsItem.productId"
+          class="goods-row"
+          :class="{ 'has-divider': index < goods.length - 1 }"
+        >
           <view class="goods-main" hover-class="goods-main--hover" @click="openQuantitySheet(index)">
             <view class="goods-title-line">
               <text class="goods-name">{{ goodsItem.name }}</text>
@@ -60,17 +64,43 @@
           </view>
 
           <view class="goods-stepper">
-            <view class="goods-step-btn" hover-class="goods-step-btn--hover" @click="decreaseGoods(index)">
+            <view class="goods-step-btn" hover-class="goods-step-btn--hover" @click.stop="decreaseGoods(index)">
               <text>−</text>
             </view>
-            <text class="goods-step-value" @click="openQuantitySheet(index)">{{ goodsItem.quantity }}</text>
-            <view class="goods-step-btn goods-step-btn--add" hover-class="goods-step-btn--add-hover"
-              @click="increaseGoods(index)">
+            <view class="goods-step-value-wrap" hover-class="goods-step-value-wrap--hover" @click.stop="openQuantitySheet(index)">
+              <text class="goods-step-value">{{ goodsItem.quantity }}</text>
+            </view>
+            <view class="goods-step-btn goods-step-btn--add" hover-class="goods-step-btn--add-hover" @click.stop="increaseGoods(index)">
               <text>＋</text>
             </view>
           </view>
-          <view v-if="goodsItem.requiresExpiry" class="expiry-field"
-            hover-class="expiry-field--hover" @click="openExpirySheet(index)">
+
+          <view v-if="locationManagementEnabled" class="location-field">
+            <text class="location-label">库位（必填）</text>
+            <picker
+              v-if="warehouseLocations.length > 0"
+              mode="selector"
+              :range="locationNames"
+              :value="locationIndex(goodsItem.locationId)"
+              @change="handleLocationChange(index, $event)"
+            >
+              <view class="location-picker" :class="{ 'is-empty': !locationName(goodsItem.locationId) }">
+                <text>{{ locationName(goodsItem.locationId) || '请选择库位' }}</text>
+                <van-icon name="arrow" size="14px" color="#9ca3af" />
+              </view>
+            </picker>
+            <view v-else class="location-picker is-empty" @click="handleEmptyLocationClick">
+              <text>{{ warehouseLocationsLoading ? '加载中...' : '暂无可用库位' }}</text>
+              <van-icon name="replay" size="14px" color="#9ca3af" />
+            </view>
+          </view>
+
+          <view
+            v-if="goodsItem.requiresExpiry"
+            class="expiry-field"
+            hover-class="expiry-field--hover"
+            @click="openExpirySheet(index)"
+          >
             <text class="expiry-label">到期日期（必填）</text>
             <view class="expiry-picker" :class="{ 'is-empty': !goodsItem.expiryDate }">
               {{ goodsItem.expiryDate || '填写到期日期' }}
@@ -100,8 +130,12 @@
             </view>
           </view>
 
-          <view v-if="evidenceUrls.length < 9" class="evidence-add" hover-class="evidence-add--hover"
-            @click="chooseEvidence">
+          <view
+            v-if="evidenceUrls.length < 9"
+            class="evidence-add"
+            hover-class="evidence-add--hover"
+            @click="chooseEvidence"
+          >
             <text class="add-photo-plus">＋</text>
             <text class="add-photo-text">上传</text>
           </view>
@@ -109,8 +143,16 @@
       </view>
 
       <van-cell-group :border="false">
-        <van-field label="备注信息" type="textarea" :border="false" :value="notes" maxlength="500" autosize
-          placeholder="请输入备注信息（选填）" @change="handleNotesChange" />
+        <van-field
+          label="备注信息"
+          type="textarea"
+          :border="false"
+          :value="notes"
+          maxlength="500"
+          autosize
+          placeholder="请输入备注信息（选填）"
+          @change="handleNotesChange"
+        />
       </van-cell-group>
     </view>
 
@@ -136,10 +178,20 @@
         </view>
 
         <view class="expiry-mode-selector">
-          <view class="expiry-mode-option" :class="{ 'is-active': expiryMode === 'direct' }"
-            @click="selectExpiryMode('direct')">直接填写到期日期</view>
-          <view class="expiry-mode-option" :class="{ 'is-active': expiryMode === 'calculate' }"
-            @click="selectExpiryMode('calculate')">按生产日期计算</view>
+          <view
+            class="expiry-mode-option"
+            :class="{ 'is-active': expiryMode === 'direct' }"
+            @click="selectExpiryMode('direct')"
+          >
+            直接填写到期日期
+          </view>
+          <view
+            class="expiry-mode-option"
+            :class="{ 'is-active': expiryMode === 'calculate' }"
+            @click="selectExpiryMode('calculate')"
+          >
+            按生产日期计算
+          </view>
         </view>
 
         <template v-if="expiryMode === 'direct'">
@@ -167,8 +219,13 @@
           <view class="expiry-sheet-field">
             <text class="expiry-sheet-label">保质期</text>
             <view class="shelf-life-input-wrap">
-              <input class="shelf-life-input" type="number" :value="expiryDraft.shelfLifeDays"
-                placeholder="输入天数" @input="handleShelfLifeInput" />
+              <input
+                class="shelf-life-input"
+                type="number"
+                :value="expiryDraft.shelfLifeDays"
+                placeholder="输入天数"
+                @input="handleShelfLifeInput"
+              />
               <text class="shelf-life-unit">天</text>
             </view>
           </view>
@@ -188,7 +245,14 @@
       </view>
     </van-popup>
 
-    <van-popup :show="showQuantitySheet" position="bottom" round safe-area-inset-bottom @close="closeQuantitySheet">
+    <van-popup
+      :show="showQuantitySheet"
+      position="bottom"
+      round
+      safe-area-inset-bottom
+      z-index="1200"
+      @close="closeQuantitySheet"
+    >
       <view class="quantity-sheet">
         <view class="sheet-grabber" />
         <view class="quantity-sheet-header">
@@ -196,8 +260,12 @@
             <text class="quantity-sheet-title">修改入库数量</text>
             <view v-if="activeQuantityGoods" class="quantity-sheet-meta">
               <text class="quantity-sheet-product">{{ activeQuantityGoods.name }}</text>
-              <text v-if="activeQuantityGoods.skuName && activeQuantityGoods.skuName !== '默认'"
-                class="quantity-sheet-sku">{{ activeQuantityGoods.skuName }}</text>
+              <text
+                v-if="activeQuantityGoods.skuName && activeQuantityGoods.skuName !== '默认'"
+                class="quantity-sheet-sku"
+              >
+                {{ activeQuantityGoods.skuName }}
+              </text>
               <text v-if="activeQuantityGoods.unit" class="quantity-sheet-stock">
                 单位：{{ activeQuantityGoods.unit }}
               </text>
@@ -226,6 +294,7 @@
               <input
                 class="quantity-input"
                 type="number"
+                :focus="quantityInputFocus"
                 :value="quantityDraft"
                 maxlength="16"
                 placeholder="0"
@@ -274,13 +343,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, ref } from 'vue'
 import { onLoad, onUnload } from '@dcloudio/uni-app'
 import { useAuthStore } from '@/stores/auth'
 import {
   createInboundRecord,
   getStockCheckStatus,
   getStockRecord,
+  getWarehouseLocationSettings,
+  listWarehouseLocations,
+  type StockWarehouseLocation,
+  type StockOption,
   type InboundRecordItem,
 } from '@/services/stock'
 import { listStockContacts, listStockOptions } from '@/services/stock'
@@ -296,6 +369,11 @@ const date = ref(formatToday())
 const titleName = ref('采购入库')
 const supplierName = ref('')
 const warehouseName = ref('')
+const warehouseId = ref('')
+const locationManagementEnabled = ref(false)
+const warehouseOptions = ref<StockOption[]>([])
+const warehouseLocations = ref<StockWarehouseLocation[]>([])
+const warehouseLocationsLoading = ref(false)
 const recorderName = ref(authStore.profileName || '微信用户')
 const recorderId = ref(authStore.user?.userId || '')
 const goods = ref<InboundRecordItem[]>([])
@@ -308,11 +386,15 @@ const activeExpiryIndex = ref<number | null>(null)
 const expiryMode = ref<'direct' | 'calculate'>('direct')
 const expiryDraft = ref({ expiryDate: '', productionDate: '', shelfLifeDays: '' })
 const showQuantitySheet = ref(false)
+const quantityInputFocus = ref(false)
 const activeQuantityIndex = ref<number | null>(null)
 const quantityDraft = ref('')
 
 const totalQuantity = computed(() =>
   goods.value.reduce((total, item) => total + item.quantity, 0),
+)
+const locationNames = computed(() =>
+  warehouseLocations.value.map((location) => location.name),
 )
 const activeExpiryProduct = computed(() =>
   activeExpiryIndex.value === null ? null : goods.value[activeExpiryIndex.value],
@@ -349,18 +431,33 @@ async function loadDefaultOptions() {
   const tenantId = authStore.currentTenant?.tenantId
   if (!tenantId) return
   try {
-    const [suppliers, warehouses] = await Promise.all([
+    const [suppliers, warehouses, locationSettings] = await Promise.all([
       listStockContacts(tenantId, 'supplier'),
       listStockOptions(tenantId, 'warehouse'),
+      getWarehouseLocationSettings(tenantId),
     ])
+    warehouseOptions.value = warehouses.options
+    locationManagementEnabled.value = locationSettings.locationManagementEnabled
     if (!supplierName.value && suppliers.contacts.length) {
       supplierName.value = suppliers.contacts[0].name
     }
     if (!warehouseName.value && warehouses.options.length) {
-      warehouseName.value = warehouses.options[0].name
+      const selectedWarehouse = warehouses.options[0]
+      warehouseName.value = selectedWarehouse.name
+      warehouseId.value = selectedWarehouse.optionId
+    } else {
+      warehouseId.value =
+        warehouses.options.find((warehouse) => warehouse.name === warehouseName.value)?.optionId || ''
+    }
+    if (locationManagementEnabled.value && warehouseId.value) {
+      await loadWarehouseLocations(warehouseId.value)
     }
   } catch (error) {
     console.error('加载入库默认选项失败', error)
+    uni.showToast({
+      title: error instanceof Error ? error.message : '加载入库选项失败',
+      icon: 'none',
+    })
   }
 }
 
@@ -377,15 +474,32 @@ function openOption(mode: 'title' | 'supplier' | 'warehouse' | 'recorder' | 'inb
   uni.navigateTo({ url: `/pages/stock/option-select/index?mode=${mode}` })
 }
 
-function handleOptionSelected(payload: {
+async function handleOptionSelected(payload: {
   mode?: 'title' | 'supplier' | 'warehouse' | 'recorder' | 'inboundType' | 'outboundType'
   name?: string
+  optionId?: string
   recorderId?: string
 }) {
   if (!payload.name) return
   if (payload.mode === 'title' || payload.mode === 'inboundType') titleName.value = payload.name
   if (payload.mode === 'supplier') supplierName.value = payload.name
-  if (payload.mode === 'warehouse') warehouseName.value = payload.name
+  if (payload.mode === 'warehouse') {
+    warehouseName.value = payload.name
+    warehouseId.value =
+      payload.optionId ||
+      warehouseOptions.value.find((warehouse) => warehouse.name === payload.name)?.optionId ||
+      ''
+    if (locationManagementEnabled.value && warehouseId.value) {
+      try {
+        await loadWarehouseLocations(warehouseId.value, true)
+      } catch (error) {
+        uni.showToast({
+          title: error instanceof Error ? error.message : '加载库位失败',
+          icon: 'none',
+        })
+      }
+    }
+  }
   if (payload.mode === 'recorder') {
     recorderName.value = payload.name
     recorderId.value = payload.recorderId || ''
@@ -393,13 +507,112 @@ function handleOptionSelected(payload: {
 }
 
 function openProductSelect(focusProductId = '') {
+  if (locationManagementEnabled.value && warehouseLocationsLoading.value) {
+    uni.showToast({ title: '库位列表正在加载，请稍后再选商品', icon: 'none' })
+    return
+  }
   uni.navigateTo({
     url: `/pages/stock/inbound/product-select/index?selected=${encodeURIComponent(JSON.stringify(goods.value))}${focusProductId ? `&focusProductId=${encodeURIComponent(focusProductId)}` : ''}`,
   })
 }
 
 function handleProductsSelected(items: InboundRecordItem[]) {
-  goods.value = items.map((item) => ({ ...item }))
+  const defaultLocationId =
+    warehouseLocations.value.find((location) => location.isDefault)?.locationId || ''
+  goods.value = items.map((item) => {
+    const validLocationId = warehouseLocations.value.some(
+      (location) => location.locationId === item.locationId,
+    )
+      ? item.locationId
+      : defaultLocationId
+    return {
+      ...item,
+      ...(locationManagementEnabled.value
+        ? {
+            locationId: validLocationId,
+            locationName: locationName(validLocationId),
+          }
+        : {}),
+    }
+  })
+}
+
+async function loadWarehouseLocations(warehouseIdValue: string, reset = false) {
+  const tenantId = authStore.currentTenant?.tenantId
+  if (!tenantId || !warehouseIdValue) return
+  if (reset) {
+    warehouseLocations.value = []
+    goods.value = goods.value.map((item) => ({
+      ...item,
+      locationId: '',
+      locationName: '',
+    }))
+  }
+  warehouseLocationsLoading.value = true
+  try {
+    const result = await listWarehouseLocations(tenantId, warehouseIdValue)
+    warehouseLocations.value = result.locations.filter(
+      (location) => location.status === 'active',
+    )
+    const defaultLocationId =
+      warehouseLocations.value.find((location) => location.isDefault)?.locationId || ''
+    if (reset) {
+      goods.value = goods.value.map((item) => ({
+        ...item,
+        locationId: defaultLocationId,
+        locationName: locationName(defaultLocationId),
+      }))
+    } else {
+      goods.value = goods.value.map((item) => {
+        const validLocationId = warehouseLocations.value.some(
+          (location) => location.locationId === item.locationId,
+        )
+          ? item.locationId
+          : defaultLocationId
+        return {
+          ...item,
+          locationId: validLocationId,
+          locationName: locationName(validLocationId),
+        }
+      })
+    }
+  } finally {
+    warehouseLocationsLoading.value = false
+  }
+}
+
+function locationIndex(locationId?: string) {
+  return Math.max(
+    0,
+    warehouseLocations.value.findIndex((location) => location.locationId === locationId),
+  )
+}
+
+function locationName(locationId?: string) {
+  return warehouseLocations.value.find((location) => location.locationId === locationId)?.name || ''
+}
+
+function handleLocationChange(index: number, event: { detail?: { value?: string | number } }) {
+  const location = warehouseLocations.value[Number(event.detail?.value)]
+  const item = goods.value[index]
+  if (!item || !location) return
+  item.locationId = location.locationId
+  item.locationName = location.name
+}
+
+async function handleEmptyLocationClick() {
+  if (warehouseLocationsLoading.value || !warehouseId.value) return
+  try {
+    await loadWarehouseLocations(warehouseId.value)
+    if (!warehouseLocations.value.length) {
+      uni.showToast({ title: '当前仓库暂无启用的库位', icon: 'none' })
+    }
+  } catch (error) {
+    uni.showToast({
+      title: error instanceof Error ? error.message : '加载库位失败',
+      icon: 'none',
+    })
+  }
 }
 
 async function loadPreviousInboundItems(recordId: string) {
@@ -415,8 +628,15 @@ async function loadPreviousInboundItems(recordId: string) {
       throw new Error('原单不是入库单')
     }
 
+    const defaultLocationId =
+      warehouseLocations.value.find((location) => location.isDefault)?.locationId || ''
     goods.value = previousRecord.items.map((item) => {
       const currentProduct = inventory.find((product) => product._id === item.productId)
+      const locationId = warehouseLocations.value.some(
+        (location) => location.locationId === item.locationId,
+      )
+        ? item.locationId
+        : defaultLocationId
       return {
         productId: item.productId,
         ...(item.skuId ? { skuId: item.skuId } : {}),
@@ -425,6 +645,12 @@ async function loadPreviousInboundItems(recordId: string) {
         code: item.code,
         unit: item.unit,
         quantity: item.quantity,
+        ...(locationManagementEnabled.value && locationId
+          ? {
+              locationId,
+              locationName: locationName(locationId),
+            }
+          : {}),
         ...(currentProduct?.requiresExpiry || item.requiresExpiry
           ? { requiresExpiry: true }
           : {}),
@@ -470,6 +696,8 @@ function addInboundProduct(product: InventoryItem, sku?: ProductSku) {
     existing.quantity += 1
     return
   }
+  const defaultLocationId =
+    warehouseLocations.value.find((location) => location.isDefault)?.locationId || ''
   goods.value.push({
     productId: product._id,
     ...(skuId ? { skuId, skuName: sku?.name } : {}),
@@ -477,6 +705,12 @@ function addInboundProduct(product: InventoryItem, sku?: ProductSku) {
     code: sku?.code || product.code,
     unit: product.unit,
     quantity: 1,
+    ...(locationManagementEnabled.value
+      ? {
+          locationId: defaultLocationId,
+          locationName: locationName(defaultLocationId),
+        }
+      : {}),
     requiresExpiry: product.requiresExpiry === true,
   })
 }
@@ -498,7 +732,13 @@ function openQuantitySheet(index: number) {
   if (!item) return
   activeQuantityIndex.value = index
   quantityDraft.value = String(item.quantity)
+  quantityInputFocus.value = false
   showQuantitySheet.value = true
+  void nextTick(() => {
+    setTimeout(() => {
+      if (showQuantitySheet.value) quantityInputFocus.value = true
+    }, 180)
+  })
 }
 
 function handleQuantityInput(event: Event & { detail?: { value?: string } }) {
@@ -513,6 +753,7 @@ function adjustQuantityDraft(delta: number) {
 }
 
 function closeQuantitySheet() {
+  quantityInputFocus.value = false
   showQuantitySheet.value = false
 }
 
@@ -720,6 +961,10 @@ function isExpiryInformationValid(item: InboundRecordItem) {
 
 async function save() {
   if (saving.value) return
+  if (locationManagementEnabled.value && warehouseLocationsLoading.value) {
+    uni.showToast({ title: '库位列表正在加载，请稍后提交', icon: 'none' })
+    return
+  }
   if (!titleName.value) {
     uni.showToast({ title: '请选择入库类型', icon: 'none' })
     return
@@ -734,6 +979,15 @@ async function save() {
   }
   if (goods.value.length === 0) {
     uni.showToast({ title: '请至少添加一个商品', icon: 'none' })
+    return
+  }
+  if (
+    locationManagementEnabled.value &&
+    goods.value.some((item) =>
+      !warehouseLocations.value.some((location) => location.locationId === item.locationId),
+    )
+  ) {
+    uni.showToast({ title: '请为每种商品选择有效库位', icon: 'none' })
     return
   }
   const invalidExpiry = goods.value.find(
@@ -1016,6 +1270,32 @@ async function save() {
 .goods-code {
   color: #8b929c;
   font-size: 21rpx;
+}
+
+.location-field {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14rpx 0 2rpx;
+  border-top: 1rpx solid #f2f3f5;
+}
+
+.location-label {
+  color: #6b7280;
+  font-size: 22rpx;
+}
+
+.location-picker {
+  display: flex;
+  align-items: center;
+  gap: 8rpx;
+  color: #1f2937;
+  font-size: 23rpx;
+}
+
+.location-picker.is-empty {
+  color: #9ca3af;
 }
 
 .expiry-field {
@@ -1505,12 +1785,30 @@ async function save() {
   background: #f3f4f6;
 }
 
+.goods-step-value-wrap {
+  min-width: 58rpx;
+  height: 52rpx;
+  padding: 0 8rpx;
+  border-radius: 10rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.goods-step-value-wrap--hover {
+  background: #f3f4f6;
+}
+
 .goods-step-value {
-  min-width: 48rpx;
   text-align: center;
   color: #1f2937;
-  font-size: 25rpx;
+  font-size: 26rpx;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-decoration: underline;
+  text-decoration-color: #d1d5db;
+  text-underline-offset: 4rpx;
 }
 
 .goods-step-btn--add {

@@ -5,6 +5,7 @@ const {
   _,
   ITEM_COLLECTION,
   WAREHOUSE_COLLECTION,
+  WAREHOUSE_LOCATION_COLLECTION,
   BATCH_COLLECTION,
   CHECK_COLLECTION,
   MOVEMENT_COLLECTION,
@@ -21,7 +22,8 @@ const {
   success,
   failure,
   getCreatedByName,
-  makeStockDocumentCode
+  makeStockDocumentCode,
+  isWarehouseLocationManagementEnabled,
 } = require("../shared");
 
 async function handleStockCheckAction({ action, event, openid, tenantId, member, data }) {
@@ -379,6 +381,8 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
 
     await ensureCollection(BATCH_COLLECTION);
     await ensureCollection(MOVEMENT_COLLECTION);
+    const locationManagementEnabled =
+      await isWarehouseLocationManagementEnabled(tenantId);
     const createdByName = await getCreatedByName(openid);
     const datePrefix = new Date(Date.now() + 8 * 60 * 60 * 1000)
       .toISOString()
@@ -465,6 +469,9 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
                   skuId,
                   skuName: sku.name || "默认规格",
                   warehouse: activeCheck.warehouse,
+                  locationId: batch.locationId || "",
+                  locationName: batch.locationName || "",
+                  warehouseId: batch.warehouseId || "",
                   batchId: batch._id,
                   batchNo: batch.batchNo || "",
                   movementType: "stock-check",
@@ -483,6 +490,39 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
             }
           } else if (delta > 0) {
             const now = Date.now();
+            let locationFields = {};
+            if (locationManagementEnabled) {
+              const warehouseResult = await transaction
+                .collection(WAREHOUSE_COLLECTION)
+                .where({ tenantId, name: activeCheck.warehouse })
+                .limit(1)
+                .get();
+              const warehouse = warehouseResult.data[0];
+              if (!warehouse) {
+                await transaction.rollback();
+                return failure(409, "盘点仓库不存在，无法创建库位库存");
+              }
+              const locationResult = await transaction
+                .collection(WAREHOUSE_LOCATION_COLLECTION)
+                .where({
+                  tenantId,
+                  warehouseId: warehouse._id,
+                  isDefault: true,
+                  status: "active",
+                })
+                .limit(1)
+                .get();
+              const location = locationResult.data[0];
+              if (!location) {
+                await transaction.rollback();
+                return failure(409, "盘点仓库缺少有效默认库位，请先维护库位");
+              }
+              locationFields = {
+                warehouseId: warehouse._id,
+                locationId: location._id,
+                locationName: location.name,
+              };
+            }
             const batchNo =
               count.batchNo ||
               `C${String(now).slice(-8)}${String(addedBatches.length + 1).padStart(2, "0")}`;
@@ -495,6 +535,7 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
               productCode: existing.code || "",
               batchNo,
               warehouse: activeCheck.warehouse,
+              ...locationFields,
               inboundDate: datePrefix,
               productionDate: "",
               shelfLifeDays: 0,
@@ -519,6 +560,7 @@ async function handleStockCheckAction({ action, event, openid, tenantId, member,
               skuId,
               skuName: sku.name || "默认规格",
               warehouse: activeCheck.warehouse,
+              ...locationFields,
               batchId: added._id,
               batchNo,
               movementType: "stock-check",

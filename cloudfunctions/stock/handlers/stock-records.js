@@ -9,6 +9,8 @@ const {
   RECORD_COLLECTION,
   BATCH_COLLECTION,
   MOVEMENT_COLLECTION,
+  isWarehouseLocationManagementEnabled,
+  getActiveWarehouseLocation,
   getShanghaiDatePrefix,
   ensureCollection,
   addStockMovement,
@@ -60,6 +62,8 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
       return failure(400, "请至少添加一个入库商品");
     }
 
+    const locationManagementEnabled =
+      await isWarehouseLocationManagementEnabled(tenantId);
     await ensureCollection(RECORD_COLLECTION);
     await ensureCollection(BATCH_COLLECTION);
     await ensureCollection(MOVEMENT_COLLECTION);
@@ -100,6 +104,8 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
           : "";
       const shelfLifeDays =
         item.shelfLifeDays === undefined ? undefined : Number(item.shelfLifeDays);
+      const locationId =
+        typeof item.locationId === "string" ? item.locationId.trim() : "";
       if (expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
         return failure(400, "商品到期日期无效");
       }
@@ -115,6 +121,22 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
       if (!productId || !name || !Number.isSafeInteger(quantity) || quantity <= 0) {
         return failure(400, "入库商品或数量无效");
       }
+      let locationFields = {};
+      if (locationManagementEnabled) {
+        const location = await getActiveWarehouseLocation(
+          tenantId,
+          warehouse,
+          locationId,
+        );
+        if (!location) {
+          return failure(400, `请选择${name}在所选仓库中的有效库位`);
+        }
+        locationFields = {
+          locationId,
+          locationName: location.name,
+          warehouseId: location.warehouseId,
+        };
+      }
       normalizedItems.push({
         productId,
         ...(skuId ? { skuId } : {}),
@@ -125,6 +147,7 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
         quantity,
         batchNo,
         expiryDate,
+        ...locationFields,
         ...(productionDate ? { productionDate } : {}),
         ...(shelfLifeDays !== undefined ? { shelfLifeDays } : {}),
       });
@@ -267,6 +290,13 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
             productCode: entry.code,
             batchNo,
             warehouse,
+            ...(entry.locationId
+              ? {
+                  warehouseId: entry.warehouseId,
+                  locationId: entry.locationId,
+                  locationName: entry.locationName,
+                }
+              : {}),
             inboundDate: date,
             productionDate: entry.productionDate || "",
             shelfLifeDays: entry.shelfLifeDays || 0,
@@ -288,6 +318,13 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
           skuId: entry.skuId || "",
           skuName: entry.skuName || "默认规格",
           warehouse,
+          ...(entry.locationId
+            ? {
+                warehouseId: entry.warehouseId,
+                locationId: entry.locationId,
+                locationName: entry.locationName,
+              }
+            : {}),
           batchId: batchResult._id,
           batchNo,
           movementType: "inbound",
@@ -344,7 +381,8 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
             typeof fileId === "string" && fileId.startsWith("cloud://"),
         )
       : [];
-    let items = Array.isArray(data.items) ? data.items : [];
+    const submittedItems = Array.isArray(data.items) ? data.items : [];
+    let items = submittedItems;
     const packageSelections = Array.isArray(data.packages) ? data.packages : [];
     const normalizedPackages = [];
     if (data.packages !== undefined && !Array.isArray(data.packages)) {
@@ -378,12 +416,31 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
         return failure(expansion.code, expansion.error);
       }
       normalizedPackages.push(...expansion.packages);
-      items = expansion.items;
+      const submittedLocations = new Map(
+        submittedItems
+          .filter(
+            (item) =>
+              item &&
+              typeof item.productId === "string" &&
+              typeof item.locationId === "string",
+          )
+          .map((item) => [
+            `${item.productId.trim()}::${typeof item.skuId === "string" ? item.skuId.trim() : ""}`,
+            item.locationId.trim(),
+          ]),
+      );
+      items = expansion.items.map((item) => {
+        const key = `${item.productId}::${item.skuId || ""}`;
+        const locationId = submittedLocations.get(key);
+        return locationId ? { ...item, locationId } : item;
+      });
     }
     if (items.length === 0) {
       return failure(400, "请至少添加一个出库商品或套餐");
     }
 
+    const locationManagementEnabled =
+      await isWarehouseLocationManagementEnabled(tenantId);
     await ensureCollection(RECORD_COLLECTION);
     await ensureCollection(BATCH_COLLECTION);
     await ensureCollection(MOVEMENT_COLLECTION);
@@ -414,6 +471,8 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
       const name = typeof item.name === "string" ? item.name.trim() : "";
       const code = typeof item.code === "string" ? item.code.trim() : "";
       const unit = typeof item.unit === "string" ? item.unit.trim() : "";
+      const locationId =
+        typeof item.locationId === "string" ? item.locationId.trim() : "";
       if (
         item.outboundStrategy !== undefined &&
         !["fifo", "expiry", "manual"].includes(item.outboundStrategy)
@@ -424,6 +483,25 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
       if (!productId || !name || !Number.isSafeInteger(quantity) || quantity <= 0) {
         return failure(400, "出库商品或数量无效");
       }
+      let locationFields = {};
+      if (locationManagementEnabled && !locationId) {
+        return failure(400, `请选择${name}的出库库位`);
+      }
+      if (locationManagementEnabled) {
+        const location = await getActiveWarehouseLocation(
+          tenantId,
+          warehouse,
+          locationId,
+        );
+        if (!location) {
+          return failure(400, `请选择${name}在所选仓库中的有效出库库位`);
+        }
+        locationFields = {
+          locationId,
+          locationName: location.name,
+          warehouseId: location.warehouseId,
+        };
+      }
       const normalizedItem = {
         productId,
         ...(skuId ? { skuId } : {}),
@@ -433,6 +511,7 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
         unit,
         quantity,
         outboundStrategy,
+        ...locationFields,
       };
       if (outboundStrategy === "manual") {
         if (!Array.isArray(item.batchAllocations) || item.batchAllocations.length === 0) {
@@ -542,6 +621,7 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
           productId: entry.productId,
           warehouse,
           remainingQuantity: _.gt(0),
+          ...(entry.locationId ? { locationId: entry.locationId } : {}),
         };
         if (entry.skuId) {
           batchWhere.skuId = entry.skuId;
@@ -575,6 +655,13 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
             if (inboundA !== inboundB) return inboundA.localeCompare(inboundB);
             return Number(a.createdAt || 0) - Number(b.createdAt || 0);
           });
+        if (
+          locationManagementEnabled &&
+          batches.some((batch) => !batch.locationId || !batch.locationName)
+        ) {
+          await transaction.rollback();
+          return failure(409, `商品${entry.name}有批次尚未分配库位，请先完成库存迁移`);
+        }
 
         if (
           entry.outboundStrategy === "expiry" &&
@@ -615,6 +702,9 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
               skuId: entry.skuId || "",
               skuName: entry.skuName || "默认规格",
               warehouse,
+              locationId: batch.locationId || "",
+              locationName: batch.locationName || "",
+              warehouseId: batch.warehouseId || "",
               batchId: batch._id,
               batchNo: batch.batchNo || "",
               movementType: "outbound",
@@ -630,6 +720,8 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
             allocations.push({
               batchId: batch._id,
               batchNo: batch.batchNo || "",
+              locationId: batch.locationId || "",
+              locationName: batch.locationName || "",
               quantity: selectedBatch.quantity,
             });
           }
@@ -655,6 +747,9 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
               skuId: entry.skuId || "",
               skuName: entry.skuName || "默认规格",
               warehouse,
+              locationId: batch.locationId || "",
+              locationName: batch.locationName || "",
+              warehouseId: batch.warehouseId || "",
               batchId: batch._id,
               batchNo: batch.batchNo || "",
               movementType: "outbound",
@@ -670,6 +765,8 @@ async function handleStockRecordAction({ action, event, openid, tenantId, member
             allocations.push({
               batchId: batch._id,
               batchNo: batch.batchNo || "",
+              locationId: batch.locationId || "",
+              locationName: batch.locationName || "",
               quantity: allocated,
             });
             required -= allocated;

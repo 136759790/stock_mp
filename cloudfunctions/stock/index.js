@@ -7,6 +7,7 @@ exports.main = async (event = {}) => {
     const { getOpenId, failure } = require("./shared");
     const tenantActions = require("./tenant");
     const handleInventoryAction = require("./inventory");
+    const handleWarehouseLocationAction = require("./warehouse-locations");
     const openid = getOpenId();
     if (!openid && action !== "getPublicStockDocument") {
       return failure(401, "无法获取微信登录身份");
@@ -64,6 +65,12 @@ exports.main = async (event = {}) => {
           event.tenantId || (event.data && event.data.tenantId),
           event.data || {},
         );
+      case "getWarehouseLocationSettings":
+      case "enableWarehouseLocationManagement":
+      case "listWarehouseLocations":
+      case "createWarehouseLocation":
+      case "updateWarehouseLocation":
+        return await handleWarehouseLocationAction(action, event, openid);
       case "listInventory":
       case "getInventorySummary":
       case "listProductGroups":
@@ -77,6 +84,7 @@ exports.main = async (event = {}) => {
       case "addProductSku":
       case "listStockOptions":
       case "createStockOption":
+      case "updateStockOption":
       case "listStockContacts":
       case "createStockContact":
       case "getStockCheckStatus":

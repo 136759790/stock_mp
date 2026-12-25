@@ -22,6 +22,7 @@ export interface StockTenant {
   tenantName: string
   role: string
   tenantAvatarFileId?: string
+  locationManagementEnabled?: boolean
 }
 
 export interface StockTenantMember {
@@ -76,6 +77,16 @@ export interface StockOption {
   type: 'title' | 'supplier' | 'warehouse' | 'inboundType' | 'outboundType'
   phone?: string
   address?: string
+}
+
+export interface StockWarehouseLocation {
+  locationId: string
+  warehouseId: string
+  name: string
+  code: string
+  isDefault: boolean
+  status: 'active' | 'inactive'
+  description: string
 }
 
 export interface StockContact {
@@ -175,6 +186,8 @@ export interface StockCheckBatchSnapshot {
   skuName: string
   batchNo: string
   warehouse: string
+  locationId?: string
+  locationName?: string
   quantity: number
   expiryDate: string
 }
@@ -241,6 +254,8 @@ export interface StockCheckCount {
   unbatched?: boolean
   batchNo?: string
   warehouse?: string
+  locationId?: string
+  locationName?: string
   expiryDate?: string
   notes?: string
   evidenceFileIds?: string[]
@@ -321,8 +336,12 @@ export function syncStockProfile(
 
 export function createStockTenant(
   name: string,
+  locationManagementEnabled = false,
 ): Promise<{ tenant: StockTenant }> {
-  return callStock<{ tenant: StockTenant }>('createTenant', { name })
+  return callStock<{ tenant: StockTenant }>('createTenant', {
+    name,
+    locationManagementEnabled,
+  })
 }
 
 export function updateStockTenant(
@@ -473,8 +492,16 @@ export function joinStockTenantByInvite(
 export function listStockInventory(
   tenantId: string,
   warehouse?: string,
+  locationId?: string,
 ): Promise<{ items: InventoryItem[] }> {
-  return callStock('listInventory', warehouse ? { warehouse } : {}, tenantId)
+  return callStock(
+    'listInventory',
+    {
+      ...(warehouse ? { warehouse } : {}),
+      ...(locationId ? { locationId } : {}),
+    },
+    tenantId,
+  )
 }
 
 export function getStockInventorySummary(tenantId: string): Promise<{
@@ -679,6 +706,63 @@ export function createStockOption(
   return callStock('createStockOption', { type, name, ...details }, tenantId)
 }
 
+export function updateStockWarehouse(
+  tenantId: string,
+  warehouseId: string,
+  details: { name: string; contact?: string; description?: string },
+): Promise<{ option: StockOption }> {
+  return callStock(
+    'updateStockOption',
+    { type: 'warehouse', warehouseId, ...details },
+    tenantId,
+  )
+}
+
+export function getWarehouseLocationSettings(
+  tenantId: string,
+): Promise<{ locationManagementEnabled: boolean }> {
+  return callStock('getWarehouseLocationSettings', {}, tenantId)
+}
+
+export function enableWarehouseLocationManagement(
+  tenantId: string,
+): Promise<{ locationManagementEnabled: boolean }> {
+  return callStock('enableWarehouseLocationManagement', {}, tenantId)
+}
+
+export function listWarehouseLocations(
+  tenantId: string,
+  warehouseId: string,
+): Promise<{ locations: StockWarehouseLocation[] }> {
+  return callStock('listWarehouseLocations', { warehouseId }, tenantId)
+}
+
+export function createWarehouseLocation(
+  tenantId: string,
+  warehouseId: string,
+  input: { name: string; code: string; description?: string },
+): Promise<{ location: StockWarehouseLocation }> {
+  return callStock('createWarehouseLocation', { warehouseId, ...input }, tenantId)
+}
+
+export function updateWarehouseLocation(
+  tenantId: string,
+  warehouseId: string,
+  locationId: string,
+  input: {
+    name: string
+    code: string
+    description?: string
+    status?: 'active' | 'inactive'
+  },
+): Promise<{ location: StockWarehouseLocation }> {
+  return callStock(
+    'updateWarehouseLocation',
+    { warehouseId, locationId, ...input },
+    tenantId,
+  )
+}
+
 export interface InboundRecordItem {
   productId: string
   skuId?: string
@@ -688,6 +772,8 @@ export interface InboundRecordItem {
   unit?: string
   quantity: number
   batchNo?: string
+  locationId?: string
+  locationName?: string
   expiryDate?: string
   requiresExpiry?: boolean
   productionDate?: string
@@ -699,6 +785,12 @@ export interface StockBatchAllocation {
   batchNo: string
   quantity: number
   destinationBatchId?: string
+  locationId?: string
+  locationName?: string
+  sourceLocationId?: string
+  sourceLocationName?: string
+  destinationLocationId?: string
+  destinationLocationName?: string
 }
 
 export type OutboundStrategy = 'fifo' | 'expiry' | 'manual'
@@ -708,6 +800,12 @@ export interface OutboundRecordItem extends Omit<
   'batchNo' | 'expiryDate' | 'requiresExpiry' | 'productionDate' | 'shelfLifeDays'
 > {
   outboundStrategy?: OutboundStrategy
+  locationId?: string
+  locationName?: string
+  sourceLocationId?: string
+  sourceLocationName?: string
+  destinationLocationId?: string
+  destinationLocationName?: string
   batchAllocations?: StockBatchAllocation[]
 }
 
@@ -753,7 +851,14 @@ export function createStockTransferRecord(
     date: string
     sourceWarehouse: string
     destinationWarehouse: string
-    items: OutboundRecordItem[]
+    items: Array<
+      OutboundRecordItem & {
+        sourceLocationId?: string
+        sourceLocationName?: string
+        destinationLocationId?: string
+        destinationLocationName?: string
+      }
+    >
     imageFileIds: string[]
     notes: string
   },
@@ -987,6 +1092,9 @@ export interface StockBatch {
   productCode: string
   batchNo: string
   warehouse: string
+  warehouseId?: string
+  locationId?: string
+  locationName?: string
   inboundDate: string
   productionDate: string
   shelfLifeDays: number
@@ -1005,6 +1113,7 @@ export function listStockBatches(
     productId?: string
     skuId?: string
     warehouse?: string
+    locationId?: string
     expiryDateFrom?: string
     expiryDateTo?: string
   },

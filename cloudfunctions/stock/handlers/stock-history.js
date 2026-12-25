@@ -442,6 +442,8 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
       typeof data.skuId === "string" ? data.skuId.trim() : "";
     const warehouse =
       typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    const locationId =
+      typeof data.locationId === "string" ? data.locationId.trim() : "";
     const expiryDateFrom =
       typeof data.expiryDateFrom === "string" ? data.expiryDateFrom.trim() : "";
     const expiryDateTo =
@@ -460,6 +462,7 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
     if (productId) batchFilter.productId = productId;
     if (skuId) batchFilter.skuId = skuId;
     if (warehouse) batchFilter.warehouse = warehouse;
+    if (locationId) batchFilter.locationId = locationId;
     if (expiryDateFrom || expiryDateTo) {
       if (
         !/^\d{4}-\d{2}-\d{2}$/.test(expiryDateFrom) ||
@@ -486,6 +489,9 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
       productCode: batch.productCode || "",
       batchNo: batch.batchNo || "",
       warehouse: batch.warehouse || "",
+      warehouseId: batch.warehouseId || "",
+      locationId: batch.locationId || "",
+      locationName: batch.locationName || "",
       inboundDate: batch.inboundDate || "",
       productionDate: batch.productionDate || "",
       shelfLifeDays: Number(batch.shelfLifeDays || 0),

@@ -99,6 +99,11 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
       .slice(0, 100);
     const warehouse =
       typeof data.warehouse === "string" ? data.warehouse.trim() : "";
+    const locationId =
+      typeof data.locationId === "string" ? data.locationId.trim() : "";
+    if (locationId && !warehouse) {
+      return failure(400, "选择库位时必须同时选择仓库");
+    }
     if (!warehouse) {
       return success({
         items: await filterProductsForMember(items, tenantId, member),
@@ -112,6 +117,7 @@ async function handleProductAction({ action, event, openid, tenantId, member, da
         .where({
           tenantId,
           warehouse,
+          ...(locationId ? { locationId } : {}),
           remainingQuantity: _.gt(0),
         })
         .orderBy("createdAt", "desc"),

@@ -79,6 +79,7 @@ async function login(openid) {
         tenantName: tenant.name,
         role: member.role || "user",
         tenantAvatarFileId: tenant.tenantAvatarFileId || "",
+        locationManagementEnabled: tenant.locationManagementEnabled === true,
       };
     })
     .filter(Boolean);
@@ -133,6 +134,7 @@ async function syncProfile(openid, data) {
 
 async function createTenant(openid, data) {
   const name = typeof data.name === "string" ? data.name.trim() : "";
+  const locationManagementEnabled = data.locationManagementEnabled === true;
   if (!name || name.length > 40) {
     return failure(400, "租户名称长度须为 1 至 40 个字符");
   }
@@ -154,6 +156,7 @@ async function createTenant(openid, data) {
       name,
       ownerId: user._id,
       status: "active",
+      locationManagementEnabled,
       createdAt: now,
       updatedAt: now,
     };
@@ -184,6 +187,7 @@ async function createTenant(openid, data) {
           tenantName: name,
           role: "admin",
           tenantAvatarFileId: "",
+          locationManagementEnabled,
         },
       },
       "租户创建成功",
@@ -263,6 +267,7 @@ async function updateTenant(openid, event) {
         tenantName: name,
         role: member.role || "user",
         tenantAvatarFileId: tenantAvatarFileId || tenant.tenantAvatarFileId || "",
+        locationManagementEnabled: tenant.locationManagementEnabled === true,
       },
     },
     "租户名称更新成功",

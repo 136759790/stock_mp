@@ -75,6 +75,7 @@
             <text class="batch-name">{{ batch.batchNo || '新增盘点批次' }}</text>
             <text class="batch-book">
               账面 {{ batch.bookQuantity }} {{ item.unit }}
+              <text v-if="batch.locationName"> · 库位 {{ batch.locationName }}</text>
               <text v-if="batch.expiryDate"> · 到期 {{ batch.expiryDate }}</text>
             </text>
           </view>
@@ -146,6 +147,7 @@ import { cloudService } from '@/services/CloudService'
 interface BatchAllocation {
   batchId: string
   batchNo: string
+  locationName?: string
   bookQuantity: number
   actualQuantity: number
   expiryDate?: string
@@ -229,6 +231,7 @@ async function loadCountPage(options: Record<string, string>) {
       ? batches.map((batch) => ({
           batchId: batch.batchId,
           batchNo: batch.batchNo,
+          locationName: batch.locationName,
           bookQuantity: batch.quantity,
           actualQuantity:
             existing?.batchQuantities?.find((entry) => entry.batchId === batch.batchId)?.actualQuantity ??

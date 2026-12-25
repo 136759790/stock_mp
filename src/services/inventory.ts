@@ -14,8 +14,9 @@ import {
 export async function listInventory(
   tenantId: string,
   warehouse?: string,
+  locationId?: string,
 ): Promise<InventoryItem[]> {
-  const result = await listStockInventory(tenantId, warehouse)
+  const result = await listStockInventory(tenantId, warehouse, locationId)
   return result.items
 }
 
