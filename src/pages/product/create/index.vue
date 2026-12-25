@@ -397,8 +397,8 @@ onLoad((options) => {
     uni.switchTab({ url: '/pages/home/index' })
     return
   }
-  if (authStore.currentTenant.role !== 'admin') {
-    uni.showToast({ title: '仅管理员可以创建或编辑商品', icon: 'none' })
+  if (!['admin', 'user'].includes(authStore.currentTenant.role)) {
+    uni.showToast({ title: '当前角色没有创建或编辑商品的权限', icon: 'none' })
     setTimeout(() => {
       uni.navigateBack({
         fail: () => uni.switchTab({ url: '/pages/product/index' }),
@@ -1233,6 +1233,7 @@ function getErrorMessage(error: unknown): string {
 .panel-card :deep(.van-field__control) {
   color: #1f2937;
   font-size: 27rpx;
+  text-align: right;
 }
 
 .panel-card :deep(.cell-value-active) {
@@ -1514,6 +1515,10 @@ function getErrorMessage(error: unknown): string {
 .popup-field-box :deep(.van-field) {
   padding: 16rpx 20rpx;
   background: transparent;
+}
+
+.popup-field-box :deep(.van-field__control) {
+  text-align: right;
 }
 
 .popup-actions {

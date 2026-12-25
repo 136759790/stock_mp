@@ -169,11 +169,11 @@ function goBack() {
 .success-page {
   min-height: 100vh;
   padding: 48rpx 32rpx 40rpx;
-  background: #f5f6f8;
+  background: #f4f4f5;
   box-sizing: border-box;
 }
 .success-card {
-  border-radius: 22rpx;
+  border-radius: 18rpx;
   background: #fff;
   padding: 48rpx 32rpx 24rpx;
   text-align: center;
@@ -184,8 +184,8 @@ function goBack() {
   height: 112rpx;
   margin: 0 auto 24rpx;
   border-radius: 50%;
-  background: #1684fc;
-  color: #fff;
+  background: #dcfce7;
+  color: #16a34a;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -197,18 +197,18 @@ function goBack() {
   display: block;
 }
 .success-title {
-  color: #1f2937;
+  color: #18181b;
   font-size: 38rpx;
   font-weight: 700;
 }
 .success-desc {
   margin-top: 10rpx;
-  color: #6b7280;
+  color: #71717a;
   font-size: 26rpx;
 }
 .summary {
   margin-top: 36rpx;
-  border-top: 1rpx solid #f0f1f3;
+  border-top: 1rpx solid #e4e4e7;
   text-align: left;
 }
 .summary-row {
@@ -217,15 +217,15 @@ function goBack() {
   align-items: center;
   justify-content: space-between;
   gap: 20rpx;
-  border-bottom: 1rpx solid #f0f1f3;
+  border-bottom: 1rpx solid #e4e4e7;
 }
 .summary-label {
   flex-shrink: 0;
-  color: #8b929c;
+  color: #71717a;
   font-size: 24rpx;
 }
 .summary-value {
-  color: #1f2937;
+  color: #18181b;
   font-size: 24rpx;
   text-align: right;
 }
@@ -245,7 +245,7 @@ function goBack() {
   align-items: center;
   justify-content: center;
   gap: 12rpx;
-  color: #1f2937;
+  color: #18181b;
   box-sizing: border-box;
 }
 .menu-share {
@@ -261,7 +261,7 @@ function goBack() {
   background: #f8fafc;
 }
 .menu-icon {
-  color: #1684fc;
+  color: #71717a;
   font-size: 40rpx;
   font-weight: 700;
   line-height: 1;
@@ -273,13 +273,13 @@ function goBack() {
 .back-button {
   height: 88rpx;
   margin-top: 24rpx;
-  border: 1rpx solid #dfe3e8;
+  border: 1rpx solid #e4e4e7;
   border-radius: 14rpx;
   background: #fff;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #1f2937;
+  color: #18181b;
   font-size: 28rpx;
   font-weight: 600;
 }

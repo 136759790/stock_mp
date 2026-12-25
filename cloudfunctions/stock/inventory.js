@@ -26,6 +26,18 @@ const handlers = [
   handleTransferAction,
   handleStockPackageAction,
 ];
+const USER_PRODUCT_WRITE_ACTIONS = [
+  "createInventoryItem",
+  "updateInventoryItem",
+  "addProductSku",
+  "updateInventoryItemImage",
+];
+const USER_STOCK_CHECK_ACTIONS = [
+  "startStockCheck",
+  "saveStockCheckDraft",
+  "completeStockCheck",
+  "cancelStockCheck",
+];
 
 async function handleInventoryAction(action, event, openid, options = {}) {
   let data = event.data && typeof event.data === "object" ? event.data : {};
@@ -89,9 +101,12 @@ async function handleInventoryAction(action, event, openid, options = {}) {
     "addProductSku",
     "updateInventoryItemImage",
   ];
+  const canManageProductsAsUser =
+    member.role === "user" && USER_PRODUCT_WRITE_ACTIONS.includes(action);
   if (
     adminOnlyProductActions.includes(action) &&
-    member.role !== "admin"
+    member.role !== "admin" &&
+    !canManageProductsAsUser
   ) {
     return failure(403, "仅管理员可以创建或编辑商品");
   }
@@ -121,6 +136,22 @@ async function handleInventoryAction(action, event, openid, options = {}) {
       action,
     ) &&
     (approvalFlow?.enabled === true || member.role === "user");
+  const canCreateContactsAndWarehousesAsUser =
+    member.role === "user" &&
+    (
+      (action === "createStockContact" &&
+        ["customer", "supplier"].includes(data.type)) ||
+      (action === "createStockOption" && data.type === "warehouse")
+    );
+  const canAdjustInventoryAsUser =
+    member.role === "user" && action === "adjustInventoryItem";
+  const canManageStockChecksAsUser =
+    member.role === "user" && USER_STOCK_CHECK_ACTIONS.includes(action);
+  const canPerformInventoryActionsAsUser =
+    canManageProductsAsUser ||
+    canCreateContactsAndWarehousesAsUser ||
+    canAdjustInventoryAsUser ||
+    canManageStockChecksAsUser;
 
   const approvalActions = [
     "listStockApprovalTasks",
@@ -185,6 +216,7 @@ async function handleInventoryAction(action, event, openid, options = {}) {
     !approvalActions.includes(action) &&
     !internalExecution &&
     !canSubmitStockDocument &&
+    !canPerformInventoryActionsAsUser &&
     !["admin", "owner", "operator"].includes(member.role)
   ) {
     return failure(403, "当前成员没有库存操作权限");

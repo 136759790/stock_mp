@@ -36,7 +36,7 @@
 
       <view class="section-header-row">
         <text class="section-title">规格 / SKU</text>
-        <view v-if="isAdmin" class="add-sku-btn" hover-class="add-sku-btn--hover" @click="openAddSkuPopup">
+        <view v-if="canManageProducts" class="add-sku-btn" hover-class="add-sku-btn--hover" @click="openAddSkuPopup">
           <text>＋ 添加规格</text>
         </view>
       </view>
@@ -205,6 +205,10 @@ import type { InventoryItem, ProductSku } from '@/types/inventory'
 
 const authStore = useAuthStore()
 const isAdmin = computed(() => authStore.currentTenant?.role === 'admin')
+const canManageProducts = computed(() =>
+  authStore.currentTenant?.role === 'admin' ||
+  authStore.currentTenant?.role === 'user',
+)
 const item = ref<InventoryItem | null>(null)
 const imageUrl = ref('')
 const loading = ref(false)
@@ -230,12 +234,8 @@ interface MoreAction {
 const moreActions = computed<MoreAction[]>(() => [
   { name: '入库', key: 'inbound' },
   { name: '出库', key: 'outbound' },
-  ...(isAdmin.value
-    ? [
-        { name: '编辑', key: 'edit' as const },
-        { name: '下架', key: 'delist' as const },
-      ]
-    : []),
+  ...(canManageProducts.value ? [{ name: '编辑', key: 'edit' as const }] : []),
+  ...(isAdmin.value ? [{ name: '下架', key: 'delist' as const }] : []),
 ])
 
 onLoad((options) => {
@@ -337,8 +337,8 @@ function navigateToBarcode(barcode: string, name: string) {
 }
 
 function openAddSkuPopup() {
-  if (!isAdmin.value) {
-    uni.showToast({ title: '仅管理员可以添加商品规格', icon: 'none' })
+  if (!canManageProducts.value) {
+    uni.showToast({ title: '当前角色没有添加商品规格的权限', icon: 'none' })
     return
   }
   newSkuForm.name = ''
@@ -373,8 +373,8 @@ function scanNewSkuBarcode() {
 }
 
 async function submitAddSku() {
-  if (!isAdmin.value) {
-    uni.showToast({ title: '仅管理员可以添加商品规格', icon: 'none' })
+  if (!canManageProducts.value) {
+    uni.showToast({ title: '当前角色没有添加商品规格的权限', icon: 'none' })
     return
   }
   if (addingSku.value) return
@@ -451,8 +451,12 @@ function handleViewRecords() {
 function handleMoreSelect(event: { detail?: MoreAction }) {
   const key = event.detail?.key
   showMoreSheet.value = false
-  if ((key === 'edit' || key === 'delist') && !isAdmin.value) {
-    uni.showToast({ title: '仅管理员可以编辑商品', icon: 'none' })
+  if (key === 'edit' && !canManageProducts.value) {
+    uni.showToast({ title: '当前角色没有编辑商品的权限', icon: 'none' })
+    return
+  }
+  if (key === 'delist' && !isAdmin.value) {
+    uni.showToast({ title: '仅管理员可以下架商品', icon: 'none' })
     return
   }
   if (key === 'delist') {

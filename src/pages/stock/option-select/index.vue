@@ -29,8 +29,9 @@
       <text class="fab-plus">＋</text>
     </view>
 
-    <van-popup :show="showAdd" position="bottom" round safe-area-inset-bottom @close="showAdd = false">
-      <view class="add-sheet">
+    <van-popup :show="showAdd" :position="mode === 'customer' ? 'center' : 'bottom'" round
+      :safe-area-inset-bottom="mode !== 'customer'" @close="showAdd = false">
+      <view class="add-sheet" :class="{ 'add-dialog': mode === 'customer' }">
         <view class="sheet-header">
           <text class="sheet-title">新增{{ title }}</text>
           <view class="close-button" @click="showAdd = false">×</view>
@@ -409,6 +410,13 @@ async function createOption() {
 .add-sheet {
   padding: 24rpx;
   box-sizing: border-box;
+}
+
+.add-dialog {
+  width: 640rpx;
+  max-width: calc(100vw - 80rpx);
+  max-height: 80vh;
+  overflow-y: auto;
 }
 
 .sheet-header {

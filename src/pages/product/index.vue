@@ -125,7 +125,7 @@
     </view>
 
     <!-- 右下角新增 FAB 悬浮按钮 -->
-    <view v-if="isAdmin" class="fab-btn" hover-class="fab-btn--hover" @click="openCreatePage">
+    <view v-if="canManageProducts" class="fab-btn" hover-class="fab-btn--hover" @click="openCreatePage">
       <text class="fab-plus">＋</text>
     </view>
 
@@ -217,8 +217,12 @@ let loadedTenantId = ''
 let inventoryRequestId = 0
 
 const isAdmin = computed(() => authStore.currentTenant?.role === 'admin')
+const canManageProducts = computed(() =>
+  authStore.currentTenant?.role === 'admin' ||
+  authStore.currentTenant?.role === 'user',
+)
 const moreActions = computed<MoreAction[]>(() => [
-  ...(isAdmin.value ? [{ name: '新增商品', key: 'add' as const }] : []),
+  ...(canManageProducts.value ? [{ name: '新增商品', key: 'add' as const }] : []),
   { name: '刷新商品列表', key: 'refresh' },
   { name: '重置搜索条件', key: 'resetSearch' },
   ...(isAdmin.value
@@ -551,8 +555,8 @@ function getListFieldValue(item: InventoryItem, key: StockProductListFieldKey): 
 }
 
 function openCreatePage() {
-  if (!isAdmin.value) {
-    uni.showToast({ title: '仅管理员可以创建商品', icon: 'none' })
+  if (!canManageProducts.value) {
+    uni.showToast({ title: '当前角色没有创建商品的权限', icon: 'none' })
     return
   }
   uni.navigateTo({ url: '/pages/product/create/index' })
