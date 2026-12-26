@@ -337,6 +337,24 @@ async function handleStockHistoryAction({ action, event, openid, tenantId, membe
 
   if (action === "listStockRecords") {
     await ensureCollection(RECORD_COLLECTION);
+    const requestedPage = Number(data.page);
+    if (Number.isSafeInteger(requestedPage) && requestedPage > 0) {
+      const [countResult, result] = await Promise.all([
+        db.collection(RECORD_COLLECTION).where({ tenantId }).count(),
+        db.collection(RECORD_COLLECTION)
+          .where({ tenantId })
+          .orderBy("createdAt", "desc")
+          .skip((requestedPage - 1) * 100)
+          .limit(100)
+          .get(),
+      ]);
+      return success({
+        records: result.data.map(toStockRecord),
+        total: countResult.total,
+        page: requestedPage,
+        pageSize: 100,
+      });
+    }
     const result = await db
       .collection(RECORD_COLLECTION)
       .where({ tenantId })

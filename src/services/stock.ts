@@ -75,6 +75,7 @@ export interface StockOption {
   name: string
   type: 'title' | 'supplier' | 'warehouse' | 'inboundType' | 'outboundType'
   phone?: string
+  contact?: string
   address?: string
 }
 
@@ -266,6 +267,36 @@ export function createStockContact(
   address = '',
 ): Promise<{ contact: StockContact }> {
   return callStock('createStockContact', { type, name, phone, address }, tenantId)
+}
+
+export function updateStockContact(
+  tenantId: string,
+  contactId: string,
+  type: 'customer' | 'supplier',
+  name: string,
+  phone = '',
+  address = '',
+): Promise<{ contact: StockContact }> {
+  return callStock(
+    'updateStockContact',
+    { contactId, type, name, phone, address },
+    tenantId,
+  )
+}
+
+export function updateStockWarehouse(
+  tenantId: string,
+  warehouseId: string,
+  name: string,
+  contact = '',
+  description = '',
+  phone = '',
+): Promise<{ option: StockOption }> {
+  return callStock(
+    'updateStockWarehouse',
+    { warehouseId, name, contact, description, phone },
+    tenantId,
+  )
 }
 
 interface StockFunctionResponse<TResult> {
@@ -857,8 +888,9 @@ export function getPublicStockDocument(
 
 export function listStockRecords(
   tenantId: string,
-): Promise<{ records: StockRecord[] }> {
-  return callStock('listStockRecords', {}, tenantId)
+  page?: number,
+): Promise<{ records: StockRecord[]; total?: number; page?: number; pageSize?: number }> {
+  return callStock('listStockRecords', page === undefined ? {} : { page }, tenantId)
 }
 
 export function getStockRecord(

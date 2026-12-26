@@ -49,6 +49,8 @@
         <view v-if="mode === 'warehouse'" class="sheet-field supplier-fields">
           <van-field label="联系人" :border="true" :value="warehouseContact" maxlength="40"
             placeholder="请输入联系人（选填）" @change="handleWarehouseContactChange" />
+          <van-field label="联系电话" :border="true" :value="warehousePhone" maxlength="20"
+            placeholder="请输入联系电话（选填）" @change="handleWarehousePhoneChange" />
           <van-field label="描述" :border="false" :value="warehouseDescription" maxlength="200"
             placeholder="请输入仓库描述（选填）" @change="handleWarehouseDescriptionChange" />
         </view>
@@ -93,6 +95,7 @@ const newName = ref('')
 const supplierPhone = ref('')
 const supplierAddress = ref('')
 const warehouseContact = ref('')
+const warehousePhone = ref('')
 const warehouseDescription = ref('')
 const formError = ref('')
 const saving = ref(false)
@@ -200,6 +203,7 @@ function openAdd() {
   supplierPhone.value = ''
   supplierAddress.value = ''
   warehouseContact.value = ''
+  warehousePhone.value = ''
   warehouseDescription.value = ''
   formError.value = ''
   showAdd.value = true
@@ -222,6 +226,11 @@ function handleSupplierAddressChange(event: { detail?: string | { value?: string
 
 function handleWarehouseContactChange(event: { detail?: string | { value?: string } }) {
   warehouseContact.value =
+    typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
+}
+
+function handleWarehousePhoneChange(event: { detail?: string | { value?: string } }) {
+  warehousePhone.value =
     typeof event.detail === 'string' ? event.detail : event.detail?.value ?? ''
 }
 
@@ -259,12 +268,25 @@ async function createOption() {
       return
     }
     if (mode.value === 'warehouse') {
+      if (warehouseContact.value.trim().length > 40) {
+        formError.value = '联系人最多可输入 40 个字符'
+        return
+      }
+      if (warehousePhone.value.trim().length > 20) {
+        formError.value = '联系电话最多可输入 20 个字符'
+        return
+      }
+      if (warehouseDescription.value.trim().length > 200) {
+        formError.value = '描述最多可输入 200 个字符'
+        return
+      }
       const result = await createStockOption(
         tenantId,
         'warehouse',
         name,
         {
           contact: warehouseContact.value.trim(),
+          phone: warehousePhone.value.trim(),
           description: warehouseDescription.value.trim(),
         },
       )

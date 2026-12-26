@@ -79,6 +79,8 @@ exports.main = async (event = {}) => {
       case "createStockOption":
       case "listStockContacts":
       case "createStockContact":
+      case "updateStockContact":
+      case "updateStockWarehouse":
       case "getStockCheckStatus":
       case "listStockChecks":
       case "getStockCheck":

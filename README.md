@@ -19,7 +19,7 @@ npm run wx
 
 共享云环境通过 [CloudService.ts](./src/services/CloudService.ts) 初始化，业务服务使用 `cloudService.callFunction` 调用云函数。
 
-云函数源码位于本项目的 `cloudfunctions/stock`，微信小程序编译时会复制到编译产物的 `cloudfunctions/stock`，并配置微信开发者工具的云函数根目录。导入编译产物后，可在微信开发者工具中手动部署 `stock` 到共享 CloudBase 环境 `cloud1-d8g211tvdcd31f789`。首次部署前需创建文档集合 `st_users`、`st_login_logs`、`st_tenants`、`st_members`、`st_products`、`st_groups`、`st_stock_records` 和 `st_stock_batches`，并设置为仅云函数访问。商品数据存储在 `st_products`，至少包含 `tenantId`、`name`、`createdBy`、`createdByName`、`quantity`、`createdAt` 和 `updatedAt` 字段；出入库单据统一存储在 `st_stock_records`，通过 `type` 字段区分入库和出库。所有包含 `createdBy` 的记录也保存 `createdByName`。所有时间戳字段使用 Unix 毫秒数；仅日期字段（如单据日期、生产日期、到期日期）使用 `YYYY-MM-DD` 格式。
+云函数源码位于本项目的 `cloudfunctions/stock`，微信小程序编译时会复制到编译产物的 `cloudfunctions/stock`，并配置微信开发者工具的云函数根目录。导入编译产物后，可在微信开发者工具中手动部署 `stock` 到共享 CloudBase 环境 `cloud1-d8g211tvdcd31f789`。`cloudfunctions/stock/config.json` 声明了生成单据小程序码所需的 `wxacode.getUnlimited` 开放接口权限；部署 `stock` 时需一并上传该配置，否则打印三联单会报 `-604101` 权限错误。首次部署前需创建文档集合 `st_users`、`st_login_logs`、`st_tenants`、`st_members`、`st_products`、`st_groups`、`st_stock_records` 和 `st_stock_batches`，并设置为仅云函数访问。商品数据存储在 `st_products`，至少包含 `tenantId`、`name`、`createdBy`、`createdByName`、`quantity`、`createdAt` 和 `updatedAt` 字段；出入库单据统一存储在 `st_stock_records`，通过 `type` 字段区分入库和出库。所有包含 `createdBy` 的记录也保存 `createdByName`。所有时间戳字段使用 Unix 毫秒数；仅日期字段（如单据日期、生产日期、到期日期）使用 `YYYY-MM-DD` 格式。
 
 ## Vant
 

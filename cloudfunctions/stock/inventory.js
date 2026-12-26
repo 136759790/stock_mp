@@ -136,12 +136,13 @@ async function handleInventoryAction(action, event, openid, options = {}) {
       action,
     ) &&
     (approvalFlow?.enabled === true || member.role === "user");
-  const canCreateContactsAndWarehousesAsUser =
+  const canManageContactsAndWarehousesAsUser =
     member.role === "user" &&
     (
-      (action === "createStockContact" &&
+      (["createStockContact", "updateStockContact"].includes(action) &&
         ["customer", "supplier"].includes(data.type)) ||
-      (action === "createStockOption" && data.type === "warehouse")
+      (action === "createStockOption" && data.type === "warehouse") ||
+      action === "updateStockWarehouse"
     );
   const canAdjustInventoryAsUser =
     member.role === "user" && action === "adjustInventoryItem";
@@ -149,7 +150,7 @@ async function handleInventoryAction(action, event, openid, options = {}) {
     member.role === "user" && USER_STOCK_CHECK_ACTIONS.includes(action);
   const canPerformInventoryActionsAsUser =
     canManageProductsAsUser ||
-    canCreateContactsAndWarehousesAsUser ||
+    canManageContactsAndWarehousesAsUser ||
     canAdjustInventoryAsUser ||
     canManageStockChecksAsUser;
 

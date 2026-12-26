@@ -8,6 +8,7 @@ const {
   SETTING_COLLECTION,
   FIXED_STOCK_TYPES,
   ensureCollection,
+  getAllQueryData,
   success,
   failure,
   getCreatedByName
@@ -130,7 +131,8 @@ async function handleStockSettingsAction({ action, event, openid, tenantId, memb
         options: result.data.map((warehouse) => ({
           optionId: warehouse._id,
           name: warehouse.name,
-          phone: warehouse.contact || "",
+          phone: warehouse.phone || "",
+          contact: warehouse.contact || "",
           address: warehouse.description || "",
           type: "warehouse",
         })),
@@ -180,6 +182,7 @@ async function handleStockSettingsAction({ action, event, openid, tenantId, memb
     if (type === "warehouse") {
       const contact =
         typeof data.contact === "string" ? data.contact.trim() : "";
+      const phone = typeof data.phone === "string" ? data.phone.trim() : "";
       const description =
         typeof data.description === "string" ? data.description.trim() : "";
       if (!name || name.length > 40) {
@@ -187,6 +190,9 @@ async function handleStockSettingsAction({ action, event, openid, tenantId, memb
       }
       if (contact.length > 40) {
         return failure(400, "联系人最多可输入 40 个字符");
+      }
+      if (phone.length > 20) {
+        return failure(400, "联系电话最多可输入 20 个字符");
       }
       if (description.length > 200) {
         return failure(400, "描述最多可输入 200 个字符");
@@ -211,6 +217,7 @@ async function handleStockSettingsAction({ action, event, openid, tenantId, memb
         tenantId,
         name,
         contact,
+        phone,
         description,
         createdBy: openid,
         createdByName,
@@ -226,11 +233,15 @@ async function handleStockSettingsAction({ action, event, openid, tenantId, memb
             warehouseId: result._id,
             name,
             contact,
+            phone,
             description,
           },
           option: {
             optionId: result._id,
             name,
+            phone,
+            contact,
+            address: description,
             type: "warehouse",
           },
         },
@@ -409,6 +420,147 @@ async function handleStockSettingsAction({ action, event, openid, tenantId, memb
         },
       },
       type === "supplier" ? "供应商新增成功" : "客户新增成功",
+    );
+  }
+
+  if (action === "updateStockContact") {
+    const contactId =
+      typeof data.contactId === "string" ? data.contactId.trim() : "";
+    const type = typeof data.type === "string" ? data.type.trim() : "";
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    const phone = typeof data.phone === "string" ? data.phone.trim() : "";
+    const address =
+      typeof data.address === "string" ? data.address.trim() : "";
+    if (!contactId || !["customer", "supplier"].includes(type)) {
+      return failure(400, "联系人参数无效");
+    }
+    if (!name || name.length > 40) {
+      return failure(400, "姓名长度须为 1 至 40 个字符");
+    }
+    if (phone.length > 20) {
+      return failure(400, "手机号最多可输入 20 个字符");
+    }
+    if (address.length > 200) {
+      return failure(400, "地址最多可输入 200 个字符");
+    }
+
+    const contactResult = await db
+      .collection(CONTACT_COLLECTION)
+      .where({ _id: contactId, tenantId, type })
+      .limit(1)
+      .get();
+    const contact = contactResult.data[0];
+    if (!contact) return failure(404, "联系人不存在");
+    const existing = await getAllQueryData(
+      db.collection(CONTACT_COLLECTION).where({ tenantId, type }),
+    );
+    if (
+      existing.some(
+        (item) =>
+          item._id !== contactId &&
+          typeof item.name === "string" &&
+          item.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      )
+    ) {
+      return failure(409, type === "supplier" ? "该供应商已存在" : "该客户已存在");
+    }
+
+    const now = Date.now();
+    const updatedByName = await getCreatedByName(openid);
+    await db.collection(CONTACT_COLLECTION).doc(contactId).update({
+      data: {
+        name,
+        phone,
+        address,
+        updatedBy: openid,
+        updatedByName,
+        updatedAt: now,
+      },
+    });
+    return success(
+      {
+        contact: {
+          contactId,
+          type,
+          name,
+          phone,
+          address,
+        },
+      },
+      type === "supplier" ? "供应商已更新" : "客户已更新",
+    );
+  }
+
+  if (action === "updateStockWarehouse") {
+    const warehouseId =
+      typeof data.warehouseId === "string" ? data.warehouseId.trim() : "";
+    const name = typeof data.name === "string" ? data.name.trim() : "";
+    const contact =
+      typeof data.contact === "string" ? data.contact.trim() : "";
+    const phone = typeof data.phone === "string" ? data.phone.trim() : "";
+    const description =
+      typeof data.description === "string" ? data.description.trim() : "";
+    if (!warehouseId) return failure(400, "仓库参数无效");
+    if (!name || name.length > 40) {
+      return failure(400, "仓库名称长度须为 1 至 40 个字符");
+    }
+    if (contact.length > 40) {
+      return failure(400, "联系人最多可输入 40 个字符");
+    }
+    if (phone.length > 20) {
+      return failure(400, "联系电话最多可输入 20 个字符");
+    }
+    if (description.length > 200) {
+      return failure(400, "描述最多可输入 200 个字符");
+    }
+
+    const warehouseResult = await db
+      .collection(WAREHOUSE_COLLECTION)
+      .where({ _id: warehouseId, tenantId })
+      .limit(1)
+      .get();
+    if (!warehouseResult.data[0]) {
+      return failure(404, "仓库不存在");
+    }
+    const existing = await getAllQueryData(
+      db.collection(WAREHOUSE_COLLECTION).where({ tenantId }),
+    );
+    if (
+      existing.some(
+        (item) =>
+          item._id !== warehouseId &&
+          typeof item.name === "string" &&
+          item.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
+      )
+    ) {
+      return failure(409, "该仓库名称已存在");
+    }
+
+    const now = Date.now();
+    const updatedByName = await getCreatedByName(openid);
+    await db.collection(WAREHOUSE_COLLECTION).doc(warehouseId).update({
+      data: {
+        name,
+        contact,
+        phone,
+        description,
+        updatedBy: openid,
+        updatedByName,
+        updatedAt: now,
+      },
+    });
+    return success(
+      {
+        option: {
+          optionId: warehouseId,
+          name,
+          type: "warehouse",
+          phone,
+          contact,
+          address: description,
+        },
+      },
+      "仓库已更新",
     );
   }
 

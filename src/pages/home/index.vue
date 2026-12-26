@@ -118,6 +118,20 @@
             </view>
             <text class="action-title">待审批</text>
           </view>
+
+          <view class="action-card" hover-class="action-card--hover" @click="openContactManagement">
+            <view class="action-icon contacts">
+              <van-icon name="friends-o" size="22px" color="#0f766e" />
+            </view>
+            <text class="action-title">来往客户</text>
+          </view>
+
+          <view class="action-card" hover-class="action-card--hover" @click="openWarehouseManagement">
+            <view class="action-icon warehouses">
+              <van-icon name="shop-o" size="22px" color="#b45309" />
+            </view>
+            <text class="action-title">仓库档案</text>
+          </view>
         </view>
 
         <view class="action-card action-card--scan" hover-class="action-card--hover" @click="handleScan">
@@ -259,6 +273,14 @@ function handleCheck() {
 
 function handleTransfer() {
   uni.navigateTo({ url: '/pages/stock/transfer/index' })
+}
+
+function openContactManagement() {
+  uni.navigateTo({ url: '/pages/stock/contact-management/index' })
+}
+
+function openWarehouseManagement() {
+  uni.navigateTo({ url: '/pages/stock/warehouse-management/index' })
 }
 
 function openQuickCreate() {
@@ -534,6 +556,14 @@ function handleTodoClick() {
 .action-icon.approve {
   position: relative;
   background: #edf5ff;
+}
+
+.action-icon.contacts {
+  background: #e6f4f1;
+}
+
+.action-icon.warehouses {
+  background: #fff4e6;
 }
 
 .action-badge {

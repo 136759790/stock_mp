@@ -161,7 +161,13 @@
         "navigationBarTitleText": "单据记录",
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
-        "backgroundColor": "#f5f6f8"
+        "backgroundColor": "#f5f6f8",
+        "usingComponents": {
+          "van-action-sheet": "/wxcomponents/vant/action-sheet/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-popup": "/wxcomponents/vant/popup/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
       }
     },
     {
@@ -354,6 +360,66 @@
         "navigationBarBackgroundColor": "#ffffff",
         "navigationBarTextStyle": "black",
         "backgroundColor": "#f5f6f8"
+      }
+    },
+    {
+      "path": "pages/stock/contact-detail/index",
+      "style": {
+        "navigationBarTitleText": "联系人详情",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f4f4f5",
+        "usingComponents": {
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-loading": "/wxcomponents/vant/loading/index",
+          "van-popup": "/wxcomponents/vant/popup/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/warehouse-detail/index",
+      "style": {
+        "navigationBarTitleText": "仓库详情",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f4f4f5",
+        "usingComponents": {
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-loading": "/wxcomponents/vant/loading/index",
+          "van-popup": "/wxcomponents/vant/popup/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/contact-management/index",
+      "style": {
+        "navigationBarTitleText": "来往客户档案",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f4f4f5",
+        "usingComponents": {
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index",
+          "van-popup": "/wxcomponents/vant/popup/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
+      }
+    },
+    {
+      "path": "pages/stock/warehouse-management/index",
+      "style": {
+        "navigationBarTitleText": "仓库档案",
+        "navigationBarBackgroundColor": "#ffffff",
+        "navigationBarTextStyle": "black",
+        "backgroundColor": "#f4f4f5",
+        "usingComponents": {
+          "van-field": "/wxcomponents/vant/field/index",
+          "van-icon": "/wxcomponents/vant/icon/index",
+          "van-loading": "/wxcomponents/vant/loading/index",
+          "van-popup": "/wxcomponents/vant/popup/index",
+          "van-search": "/wxcomponents/vant/search/index"
+        }
       }
     },
     {
